@@ -2,6 +2,8 @@ package com.coldclipador
 
 import android.app.Activity
 import android.content.Context
+import android.content.pm.PackageManager
+import android.Manifest
 import android.content.Intent
 import android.media.MediaCodecList
 import android.media.MediaFormat
@@ -28,6 +30,7 @@ class MainActivity : ComponentActivity() {
     private var requestedBitrate = 6
     private var requestedLowPower = true
     private var requestedAudio = RecorderService.AUDIO_MIC
+    private var requestedTempWarning = true
 
     private val captureLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode == Activity.RESULT_OK && result.data != null) {
@@ -40,10 +43,15 @@ class MainActivity : ComponentActivity() {
                 putExtra(RecorderService.EXTRA_BITRATE, requestedBitrate)
                 putExtra(RecorderService.EXTRA_LOW_POWER, requestedLowPower)
                 putExtra(RecorderService.EXTRA_AUDIO, requestedAudio)
+                putExtra(RecorderService.EXTRA_TEMP_WARNING, requestedTempWarning)
             }
             startForegroundService(serviceIntent)
             Toast.makeText(this, "Gravação iniciada", Toast.LENGTH_SHORT).show()
         }
+    }
+
+    private val micPermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) launchScreenCapture() else Toast.makeText(this, "Permissão do microfone necessária para gravar áudio.", Toast.LENGTH_LONG).show()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -129,8 +137,12 @@ class MainActivity : ComponentActivity() {
                             requestedBitrate = bitrate
                             requestedLowPower = lowPower
                             requestedAudio = audio
-                            val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-                            captureLauncher.launch(manager.createScreenCaptureIntent())
+                            requestedTempWarning = tempWarning
+                            if (audio == RecorderService.AUDIO_MIC && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                                micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            } else {
+                                launchScreenCapture()
+                            }
                         }, modifier = Modifier.fillMaxWidth()) { Text("Iniciar gravação") }
                         OutlinedButton(onClick = { sendRecorderAction(RecorderService.ACTION_PAUSE) }, modifier = Modifier.fillMaxWidth()) { Text("Pausar") }
                         OutlinedButton(onClick = { sendRecorderAction(RecorderService.ACTION_RESUME) }, modifier = Modifier.fillMaxWidth()) { Text("Continuar") }
@@ -143,6 +155,11 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    private fun launchScreenCapture() {
+        val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+        captureLauncher.launch(manager.createScreenCaptureIntent())
     }
 
     private fun sendRecorderAction(action: String) {
