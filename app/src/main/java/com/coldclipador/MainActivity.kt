@@ -191,10 +191,22 @@ class MainActivity : ComponentActivity() {
                             requestedClipMode = clipMode
                             requestedTempWarning = tempWarning
                             requestedRecovery = recovery
-                            if (audio != RecorderService.AUDIO_NONE && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-                                micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            if (clipMode == RecorderService.CLIP_30_SECONDS) {
+                                val audioLabel = when (audio) {
+                                    RecorderService.AUDIO_MIC -> "Microfone"
+                                    RecorderService.AUDIO_INTERNAL -> "Áudio interno"
+                                    else -> "Sem áudio"
+                                }
+                                val powerLabel = if (lowPower) "Ligada" else "Desligada"
+                                val message = "Modo: Clipar 30 segundos\\nResolução: $resolution\\nFPS: $fps\\nBitrate: $bitrate Mbps\\nÁudio: $audioLabel\\nEconomia de bateria: $powerLabel\\nAviso de temperatura: ${if (tempWarning) "Ligado" else "Desligado"}\\nRecuperação: ${if (recovery) "Ligada" else "Desligada"}\\n\\nDepois de iniciar, a bolinha CLIP ficará flutuando. Cada toque salva os 30 segundos anteriores."
+                                android.app.AlertDialog.Builder(this@MainActivity)
+                                    .setTitle("Confira suas configurações")
+                                    .setMessage(message)
+                                    .setNegativeButton("Voltar", null)
+                                    .setPositiveButton("INICIAR") { _, _ -> startCaptureWithPermissions() }
+                                    .show()
                             } else {
-                                requestOverlayPermission()
+                                startCaptureWithPermissions()
                             }
                         }, modifier = Modifier.fillMaxWidth()) { Text("Iniciar gravação") }
                         if (clipMode == RecorderService.CLIP_MANUAL) {
@@ -257,6 +269,15 @@ class MainActivity : ComponentActivity() {
         }
         state.edit().putBoolean("recording_was_active", false).apply()
         Toast.makeText(this, if (recovered) "Uma gravação interrompida foi recuperada na galeria." else "Uma gravação foi interrompida. O arquivo temporário foi preservado, mas pode estar incompleto.", Toast.LENGTH_LONG).show()
+    }
+
+    private fun startCaptureWithPermissions() {
+        if (requestedAudio != RecorderService.AUDIO_NONE &&
+            checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        } else {
+            requestOverlayPermission()
+        }
     }
 
     private fun requestOverlayPermission() {
