@@ -192,9 +192,25 @@ class MainActivity : ComponentActivity() {
                                 requestOverlayPermission()
                             }
                         }, modifier = Modifier.fillMaxWidth()) { Text("Iniciar gravação") }
-                        OutlinedButton(onClick = { sendRecorderAction(RecorderService.ACTION_PAUSE) }, modifier = Modifier.fillMaxWidth()) { Text("Pausar") }
-                        OutlinedButton(onClick = { sendRecorderAction(RecorderService.ACTION_RESUME) }, modifier = Modifier.fillMaxWidth()) { Text("Continuar") }
-                        OutlinedButton(onClick = { sendRecorderAction(RecorderService.ACTION_STOP) }, modifier = Modifier.fillMaxWidth()) { Text("Parar e salvar na galeria") }
+                        if (clipMode == RecorderService.CLIP_MANUAL) {
+                            OutlinedButton(onClick = { sendRecorderAction(RecorderService.ACTION_PAUSE) }, modifier = Modifier.fillMaxWidth()) { Text("Pausar") }
+                            OutlinedButton(onClick = { sendRecorderAction(RecorderService.ACTION_RESUME) }, modifier = Modifier.fillMaxWidth()) { Text("Continuar") }
+                            OutlinedButton(onClick = { sendRecorderAction(RecorderService.ACTION_STOP) }, modifier = Modifier.fillMaxWidth()) { Text("Parar e salvar na galeria") }
+                        }
+                        OutlinedButton(onClick = {
+                            sendRecorderAction(RecorderService.ACTION_STOP_ALL)
+                            prefs.edit().clear().apply()
+                            resolution = "720p"
+                            fps = 60
+                            bitrate = 6
+                            lowPower = false
+                            tempWarning = true
+                            recovery = true
+                            audio = RecorderService.AUDIO_MIC
+                            clipMode = RecorderService.CLIP_MANUAL
+                            performance = "Ainda não testado"
+                            Toast.makeText(this@MainActivity, "Tudo parado. Configurações redefinidas.", Toast.LENGTH_SHORT).show()
+                        }, modifier = Modifier.fillMaxWidth()) { Text("Parar tudo e liberar novas configurações") }
                         Text(
                             "Esta versão inclui gravação de tela, microfone, áudio interno em Android 10+, controles flutuantes e recuperação de arquivos legíveis. O áudio interno depende de o aplicativo reproduzido permitir captura. Economia de bateria reduz a gravação para no máximo 720p/30 FPS.",
                             style = MaterialTheme.typography.bodySmall
