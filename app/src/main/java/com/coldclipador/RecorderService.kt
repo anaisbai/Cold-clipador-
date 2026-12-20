@@ -37,6 +37,7 @@ class RecorderService : Service() {
     private var display: VirtualDisplay? = null
     private var outputFile: File? = null
     private var paused = false
+    private var recoveryEnabled = true
     private var thermalListener: PowerManager.OnThermalStatusChangedListener? = null
     private var projectionCallback: MediaProjection.Callback? = null
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -76,6 +77,7 @@ class RecorderService : Service() {
             val lowPower = config.getBooleanExtra(EXTRA_LOW_POWER, true)
             val audioMode = config.getStringExtra(EXTRA_AUDIO) ?: AUDIO_MIC
             val showThermalWarnings = config.getBooleanExtra(EXTRA_TEMP_WARNING, true)
+            recoveryEnabled = config.getBooleanExtra(EXTRA_RECOVERY, true)
             val effectiveHeight = if (lowPower) minOf(requestedHeight, 720) else requestedHeight
             val effectiveFps = if (lowPower) minOf(requestedFps, 30) else requestedFps
             val effectiveBitrate = if (lowPower) minOf(requestedBitrate, 5) else requestedBitrate
@@ -87,8 +89,8 @@ class RecorderService : Service() {
             val outputDir = getExternalFilesDir("Recordings") ?: filesDir
             outputFile = File(outputDir, "coldclip_${System.currentTimeMillis()}.mp4")
             getSharedPreferences("recording", MODE_PRIVATE).edit()
-                .putString("last_output_path", outputFile?.absolutePath)
-                .putBoolean("recording_was_active", true).apply()
+                .putString("last_output_path", if (recoveryEnabled) outputFile?.absolutePath else null)
+                .putBoolean("recording_was_active", recoveryEnabled).apply()
 
             recorder = if (Build.VERSION.SDK_INT >= 31) MediaRecorder(this) else MediaRecorder()
             recorder?.apply {
@@ -184,6 +186,32 @@ class RecorderService : Service() {
                 gravity = Gravity.TOP or Gravity.END
                 x = 16
                 y = 180
+            }
+            var startX = 0
+            var startY = 0
+            var touchX = 0f
+            var touchY = 0f
+            bubble.setOnTouchListener { view, event ->
+                when (event.action) {
+                    android.view.MotionEvent.ACTION_DOWN -> {
+                        startX = params.x
+                        startY = params.y
+                        touchX = event.rawX
+                        touchY = event.rawY
+                        true
+                    }
+                    android.view.MotionEvent.ACTION_MOVE -> {
+                        params.x = (startX - (event.rawX - touchX).toInt()).coerceAtLeast(0)
+                        params.y = (startY + (event.rawY - touchY).toInt()).coerceAtLeast(0)
+                        try { wm.updateViewLayout(root, params) } catch (_: Exception) { }
+                        true
+                    }
+                    android.view.MotionEvent.ACTION_UP -> {
+                        if (kotlin.math.abs(event.rawX - touchX) < 8f && kotlin.math.abs(event.rawY - touchY) < 8f) view.performClick()
+                        true
+                    }
+                    else -> true
+                }
             }
             wm.addView(root, params)
             overlayRoot = root
@@ -308,6 +336,7 @@ class RecorderService : Service() {
         const val EXTRA_LOW_POWER = "low_power"
         const val EXTRA_AUDIO = "audio"
         const val EXTRA_TEMP_WARNING = "temp_warning"
+        const val EXTRA_RECOVERY = "recovery_enabled"
         const val AUDIO_MIC = "microphone"
         const val AUDIO_NONE = "none"
         const val NOTIFICATION_ID = 42
