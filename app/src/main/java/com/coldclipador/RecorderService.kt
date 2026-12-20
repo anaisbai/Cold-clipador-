@@ -61,6 +61,7 @@ class RecorderService : Service() {
     private var videoBitrate = 5_000_000
     private var outputDirectory: File? = null
     private val rollingSegments = mutableListOf<File>()
+    @Volatile private var lockedSegments: Set<File> = emptySet()
     private var rollingPendingFile: File? = null
     private var rollingSequence = 0L
     private var isSavingRollingClip = false
@@ -593,8 +594,8 @@ class RecorderService : Service() {
      * Mantém vários arquivos curtos em rotação. O MediaRecorder troca para o
      * próximo arquivo ao atingir o limite, sem interromper a projeção da tela.
      */
-    private fun configureRollingRecorder(target: MediaRecorder, firstFile: File) {
-        rollingSegments.clear()
+    private fun configureRollingRecorder(target: MediaRecorder, firstFile: File, keepExisting: Boolean = false) {
+        if (!keepExisting) rollingSegments.clear()
         rollingSegments.add(firstFile)
         rollingPendingFile = File(firstFile.parentFile, "rolling_${System.currentTimeMillis()}_${rollingSequence++}.mp4")
         target.setNextOutputFile(rollingPendingFile!!)
@@ -602,9 +603,9 @@ class RecorderService : Service() {
             if (what == MediaRecorder.MEDIA_RECORDER_INFO_NEXT_OUTPUT_FILE_STARTED) {
                 rollingPendingFile?.let { started ->
                     rollingSegments.add(started)
-                    while (rollingSegments.size > 8) {
+                    while (rollingSegments.size > 20) {
                         val old = rollingSegments.removeAt(0)
-                        old.delete()
+                        if (old !in lockedSegments) old.delete()
                     }
                 }
                 val next = File(outputDirectory ?: filesDir, "rolling_${System.currentTimeMillis()}_${rollingSequence++}.mp4")
@@ -635,6 +636,7 @@ class RecorderService : Service() {
             isRecordingStarted = false
 
             val segments = rollingSegments.filter { it.exists() && it.length() > 0L }.toList()
+            lockedSegments = segments.toSet()
             val audioForClip = internalAudioFile
             val pending = rollingPendingFile
             pending?.delete()
@@ -643,21 +645,17 @@ class RecorderService : Service() {
             // Reinicia a captura primeiro; a montagem pesada acontece em outra thread.
             val nextFile = File(outputDirectory ?: filesDir, "coldclip_${System.currentTimeMillis()}.mp4")
             val nextRecorder = createPreparedRecorder(nextFile, rolling = true)
-            configureRollingRecorder(nextRecorder, nextFile)
+            configureRollingRecorder(nextRecorder, nextFile, keepExisting = true)
             display?.setSurface(nextRecorder.surface)
             nextRecorder.start()
             outputFile = nextFile
             recorder = nextRecorder
             isRecordingStarted = true
-            recordingStartedAt = SystemClock.elapsedRealtime()
-            rollingSegments.clear()
-            rollingSegments.add(nextFile)
             internalAudioFile = null
             if (selectedAudioMode == AUDIO_INTERNAL && projection != null) {
                 internalAudioFile = File(nextFile.parentFile, "coldclip_audio_${System.currentTimeMillis()}.m4a")
                 internalAudioCapture = InternalAudioCapture(projection!!, internalAudioFile!!).also { it.start() }
             }
-            overlayTimer?.text = "00:00"
             updateNotification("Buffer contínuo • preparando clipe")
             getSharedPreferences("recording", MODE_PRIVATE).edit()
                 .putString("last_output_path", if (recoveryEnabled) nextFile.absolutePath else null)
@@ -682,9 +680,10 @@ class RecorderService : Service() {
                     errorMessage = error.message ?: "Falha ao montar o clipe."
                 } finally {
                     full.delete()
-                    segments.forEach { it.delete() }
                     audioForClip?.delete()
                     mainHandler.post {
+                        lockedSegments = emptySet()
+                        segments.filter { it !in rollingSegments }.forEach { it.delete() }
                         isSavingRollingClip = false
                         Toast.makeText(
                             this,
