@@ -651,7 +651,7 @@ class RecorderService : Service() {
             }
             internalAudioCapture = null
             android.util.Log.i("ColdClip", "CLIP: arquivo de áudio=" + (internalAudioFile?.length() ?: 0L) + " bytes")
-            try { recorder?.stop() catch (_: Exception) { }
+            try { recorder?.stop() } catch (_: Exception) { }
             try { recorder?.release() } catch (_: Exception) { }
             recorder = null
             isRecordingStarted = false
