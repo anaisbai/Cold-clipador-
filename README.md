@@ -10,6 +10,7 @@ Aplicativo Android em Kotlin + Jetpack Compose, em desenvolvimento.
 - Captura de tela com MediaProjection e codec H.264.
 - Captura de áudio do microfone (com solicitação de permissão) ou gravação sem áudio.
 - Pausar, continuar e parar a gravação.
+- Bolha flutuante opcional com menu de pausar/continuar e parar, após conceder permissão de sobreposição.
 - Exportação do vídeo finalizado para Movies/Cold-clipador na galeria.
 - Economia de bateria: limita a gravação a no máximo 720p, 30 FPS e 5 Mbps.
 - Aviso de aquecimento/temperatura alta usando o estado térmico do Android quando disponível.
