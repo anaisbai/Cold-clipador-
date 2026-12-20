@@ -159,32 +159,28 @@ object Mp4AudioMuxer {
             videoExtractor.setDataSource(video.absolutePath)
             audioExtractor.setDataSource(audio.absolutePath)
             muxer = MediaMuxer(temp.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
-            val trackMap = mutableListOf<Pair<android.media.MediaExtractor, Int>>()
+            val trackMap = mutableListOf<Triple<android.media.MediaExtractor, Int, Int>>()
             for (i in 0 until videoExtractor.trackCount) {
-                val f = videoExtractor.getTrackFormat(i)
-                val out = muxer.addTrack(f)
-                trackMap.add(videoExtractor to out)
-            }
-            for (i in 0 until audioExtractor.trackCount) {
-                val f = audioExtractor.getTrackFormat(i)
-                if (f.getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true) {
-                    val out = muxer.addTrack(f)
-                    trackMap.add(audioExtractor to out)
+                val format = videoExtractor.getTrackFormat(i)
+                val mime = format.getString(MediaFormat.KEY_MIME) ?: continue
+                if (mime.startsWith("video/")) {
+                    val outputTrack = muxer.addTrack(format)
+                    trackMap.add(Triple(videoExtractor, i, outputTrack))
                 }
             }
+            for (i in 0 until audioExtractor.trackCount) {
+                val format = audioExtractor.getTrackFormat(i)
+                val mime = format.getString(MediaFormat.KEY_MIME) ?: continue
+                if (mime.startsWith("audio/")) {
+                    val outputTrack = muxer.addTrack(format)
+                    trackMap.add(Triple(audioExtractor, i, outputTrack))
+                }
+            }
+            check(trackMap.isNotEmpty()) { "Nenhuma faixa de vídeo ou áudio foi encontrada." }
             muxer.start()
             val buffer = ByteBuffer.allocate(1024 * 1024)
             val info = MediaCodec.BufferInfo()
-            for ((extractor, outputTrack) in trackMap) {
-                val inputTrack = if (extractor === videoExtractor) {
-                    (0 until videoExtractor.trackCount).firstOrNull {
-                        videoExtractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true
-                    } ?: continue
-                } else {
-                    (0 until audioExtractor.trackCount).firstOrNull {
-                        audioExtractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true
-                    } ?: continue
-                }
+            for ((extractor, inputTrack, outputTrack) in trackMap) {
                 extractor.selectTrack(inputTrack)
                 while (true) {
                     buffer.clear()
