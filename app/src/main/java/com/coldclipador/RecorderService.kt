@@ -146,15 +146,21 @@ class RecorderService : Service() {
                     internalAudioCapture = InternalAudioCapture(projection!!, internalAudioFile!!).also { it.start() }
                 }
             }
-            // Attach the floating control after capture has started. In rolling mode,
-            // retry once on the main thread in case WindowManager was not ready yet.
+            // Attach the floating control after capture has started. Some devices
+            // need more time before WindowManager accepts an application overlay.
             showFloatingControls()
             if (clipMode == CLIP_30_SECONDS) {
-                mainHandler.postDelayed({
-                    if (overlayRoot == null && projection != null && isRecordingStarted) {
-                        showFloatingControls()
-                    }
-                }, 350L)
+                listOf(350L, 900L, 1800L, 3000L).forEachIndexed { index, delay ->
+                    mainHandler.postDelayed({
+                        if (overlayRoot == null && projection != null && isRecordingStarted &&
+                            Build.VERSION.SDK_INT >= 23 && android.provider.Settings.canDrawOverlays(this)) {
+                            showFloatingControls()
+                            if (overlayRoot == null && index == 3) {
+                                updateNotification("Bolinha CLIP não apareceu • tente parar e iniciar a captura novamente")
+                            }
+                        }
+                    }, delay)
+                }
             }
             if (showThermalWarnings) monitorThermalState()
             updateNotification(if (clipMode == CLIP_30_SECONDS) "Buffer contínuo • toque em CLIP para salvar os últimos 30 s" else "Pronto • toque em REC para começar")
