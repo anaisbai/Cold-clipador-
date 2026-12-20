@@ -164,7 +164,12 @@ class RecorderService : Service() {
             }
             if (showThermalWarnings) monitorThermalState()
             updateNotification(if (clipMode == CLIP_30_SECONDS) "Buffer contínuo • toque em CLIP para salvar os últimos 30 s" else "Pronto • toque em REC para começar")
-        } catch (_: Exception) {
+        } catch (error: Exception) {
+            val detail = error.message ?: error.javaClass.simpleName
+            mainHandler.post {
+                Toast.makeText(this, "Falha ao iniciar CLIP: $detail", Toast.LENGTH_LONG).show()
+                updateNotification("Falha ao iniciar captura: $detail")
+            }
             stopRecording()
         }
     }
@@ -273,7 +278,7 @@ class RecorderService : Service() {
 
             wm.addView(bubble, params)
             overlayRoot = bubble
-            updateNotification("Buffer contínuo • toque na bolinha CLIP para salvar os últimos 30 s")
+            updateNotification("CLIP ativo • toque na bolinha para salvar os últimos 30 segundos")
         } catch (error: Exception) {
             overlayRoot = null
             val detail = error.message ?: error.javaClass.simpleName
