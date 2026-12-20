@@ -43,6 +43,7 @@ class RecorderService : Service() {
     private var paused = false
     private var isRecordingStarted = false
     private var clipMode = CLIP_MANUAL
+    private var selectedAudioMode = AUDIO_MIC
     private var autoStopAtElapsed = 0L
     private var autoStopRunnable: Runnable? = null
     private var recoveryEnabled = true
@@ -89,6 +90,7 @@ class RecorderService : Service() {
             val requestedBitrate = config.getIntExtra(EXTRA_BITRATE, 6)
             val lowPower = config.getBooleanExtra(EXTRA_LOW_POWER, true)
             val audioMode = config.getStringExtra(EXTRA_AUDIO) ?: AUDIO_MIC
+            selectedAudioMode = audioMode
             clipMode = config.getStringExtra(EXTRA_CLIP_MODE) ?: CLIP_MANUAL
             require(audioMode != AUDIO_INTERNAL || Build.VERSION.SDK_INT >= 29) { "Áudio interno requer Android 10 ou superior." }
             val showThermalWarnings = config.getBooleanExtra(EXTRA_TEMP_WARNING, true)
@@ -353,8 +355,7 @@ class RecorderService : Service() {
             recordingStartedAt = SystemClock.elapsedRealtime()
             pausedDuration = 0L
             pauseStartedAt = 0L
-            val audioMode = getSharedPreferences("recording", MODE_PRIVATE).getString("audio_mode", AUDIO_MIC) ?: AUDIO_MIC
-            if (audioMode == AUDIO_INTERNAL && projection != null) {
+            if (selectedAudioMode == AUDIO_INTERNAL && projection != null) {
                 internalAudioFile = File(outputFile?.parentFile ?: filesDir, "coldclip_audio_${System.currentTimeMillis()}.m4a")
                 internalAudioCapture = InternalAudioCapture(projection!!, internalAudioFile!!).also { it.start() }
             }
