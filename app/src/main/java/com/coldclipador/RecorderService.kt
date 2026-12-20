@@ -146,7 +146,16 @@ class RecorderService : Service() {
                     internalAudioCapture = InternalAudioCapture(projection!!, internalAudioFile!!).also { it.start() }
                 }
             }
+            // Attach the floating control after capture has started. In rolling mode,
+            // retry once on the main thread in case WindowManager was not ready yet.
             showFloatingControls()
+            if (clipMode == CLIP_30_SECONDS) {
+                mainHandler.postDelayed({
+                    if (overlayRoot == null && projection != null && isRecordingStarted) {
+                        showFloatingControls()
+                    }
+                }, 350L)
+            }
             if (showThermalWarnings) monitorThermalState()
             updateNotification(if (clipMode == CLIP_30_SECONDS) "Buffer contínuo • toque em CLIP para salvar os últimos 30 s" else "Pronto • toque em REC para começar")
         } catch (_: Exception) {
@@ -156,7 +165,13 @@ class RecorderService : Service() {
 
 
     private fun showFloatingControls() {
-        if (Build.VERSION.SDK_INT < 23 || !android.provider.Settings.canDrawOverlays(this)) return
+        if (overlayRoot != null) return
+        if (Build.VERSION.SDK_INT < 23 || !android.provider.Settings.canDrawOverlays(this)) {
+            if (clipMode == CLIP_30_SECONDS) {
+                Toast.makeText(this, "Ative a permissão 'Sobrepor a outros apps' para mostrar a bolinha CLIP.", Toast.LENGTH_LONG).show()
+            }
+            return
+        }
         try {
             val wm = getSystemService(WINDOW_SERVICE) as WindowManager
             val root = LinearLayout(this).apply {
@@ -265,8 +280,12 @@ class RecorderService : Service() {
             overlayControls = controls
             overlayTimer = timer
             if (isRecordingStarted) startOverlayTimer()
-        } catch (_: Exception) {
+        } catch (error: Exception) {
             removeFloatingControls()
+            if (clipMode == CLIP_30_SECONDS) {
+                Toast.makeText(this, "Não foi possível exibir a bolinha CLIP: ${error.message ?: "erro do Android"}", Toast.LENGTH_LONG).show()
+                updateNotification("Falha ao exibir a bolinha CLIP • verifique a permissão de sobreposição")
+            }
         }
     }
 
