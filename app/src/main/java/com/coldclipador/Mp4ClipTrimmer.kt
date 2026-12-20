@@ -60,24 +60,24 @@ object Mp4ClipTrimmer {
 
             val buffer = ByteBuffer.allocate(2 * 1024 * 1024)
             val info = MediaCodec.BufferInfo()
-            for ((inputTrack, outputTrack) in trackMap) {
-                for (trackIndex in 0 until extractor.trackCount) {
-                    try { extractor.unselectTrack(trackIndex) } catch (_: Exception) { }
+            // Seleciona todas as faixas e copia as amostras em ordem temporal.
+            // Isso preserva o áudio junto com o vídeo no MP4 final.
+            trackMap.forEach { (inputTrack, _) -> extractor.selectTrack(inputTrack) }
+            extractor.seekTo(clipStartUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+            while (extractor.sampleTrackIndex >= 0) {
+                val inputTrack = extractor.sampleTrackIndex
+                val outputTrack = trackMap.firstOrNull { it.first == inputTrack }?.second
+                    ?: throw IllegalStateException("Faixa sem destino durante o recorte.")
+                val sampleTimeUs = extractor.sampleTime
+                if (sampleTimeUs >= durationUs) break
+                buffer.clear()
+                val sampleSize = extractor.readSampleData(buffer, 0)
+                if (sampleSize < 0) break
+                if (sampleTimeUs >= clipStartUs) {
+                    info.set(0, sampleSize, sampleTimeUs - clipStartUs, extractor.sampleFlags)
+                    muxer.writeSampleData(outputTrack, buffer, info)
                 }
-                extractor.selectTrack(inputTrack)
-                extractor.seekTo(clipStartUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
-                while (true) {
-                    buffer.clear()
-                    val sampleSize = extractor.readSampleData(buffer, 0)
-                    if (sampleSize < 0) break
-                    val sampleTimeUs = extractor.sampleTime
-                    if (sampleTimeUs >= durationUs) break
-                    if (sampleTimeUs >= clipStartUs) {
-                        info.set(0, sampleSize, sampleTimeUs - clipStartUs, extractor.sampleFlags)
-                        muxer.writeSampleData(outputTrack, buffer, info)
-                    }
-                    if (!extractor.advance()) break
-                }
+                if (!extractor.advance()) break
             }
             muxer.stop()
             muxer.release()
