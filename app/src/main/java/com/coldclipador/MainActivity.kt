@@ -14,6 +14,8 @@ import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
+import android.provider.Settings
+import android.net.Uri
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -53,7 +55,14 @@ class MainActivity : ComponentActivity() {
     }
 
     private val micPermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) launchScreenCapture() else Toast.makeText(this, "Permissão do microfone necessária para gravar áudio.", Toast.LENGTH_LONG).show()
+        if (granted) requestOverlayPermission() else Toast.makeText(this, "Permissão do microfone necessária para gravar áudio.", Toast.LENGTH_LONG).show()
+    }
+    private val overlayPermissionLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        if (Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(this)) launchScreenCapture()
+        else {
+            Toast.makeText(this, "Sem a permissão de sobreposição, a gravação inicia sem a bolha flutuante.", Toast.LENGTH_LONG).show()
+            launchScreenCapture()
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -144,7 +153,7 @@ class MainActivity : ComponentActivity() {
                             if (audio == RecorderService.AUDIO_MIC && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
                                 micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                             } else {
-                                launchScreenCapture()
+                                requestOverlayPermission()
                             }
                         }, modifier = Modifier.fillMaxWidth()) { Text("Iniciar gravação") }
                         OutlinedButton(onClick = { sendRecorderAction(RecorderService.ACTION_PAUSE) }, modifier = Modifier.fillMaxWidth()) { Text("Pausar") }
@@ -191,6 +200,13 @@ class MainActivity : ComponentActivity() {
         }
         state.edit().putBoolean("recording_was_active", false).apply()
         Toast.makeText(this, if (recovered) "Uma gravação interrompida foi recuperada na galeria." else "Uma gravação foi interrompida. O arquivo temporário foi preservado, mas pode estar incompleto.", Toast.LENGTH_LONG).show()
+    }
+
+    private fun requestOverlayPermission() {
+        if (Build.VERSION.SDK_INT >= 23 && !Settings.canDrawOverlays(this)) {
+            val intent = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
+            overlayPermissionLauncher.launch(intent)
+        } else launchScreenCapture()
     }
 
     private fun launchScreenCapture() {
