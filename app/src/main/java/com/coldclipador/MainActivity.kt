@@ -2,10 +2,12 @@ package com.coldclipador
 
 import android.app.Activity
 import android.content.Context
+import android.content.ContentValues
 import android.content.pm.PackageManager
 import android.Manifest
 import android.content.Intent
 import android.media.MediaCodecList
+import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.projection.MediaProjectionManager
 import android.os.BatteryManager
@@ -57,6 +59,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val prefs = getSharedPreferences("settings", Context.MODE_PRIVATE)
+        recoverLastSessionIfPossible()
         setContent {
             var resolution by remember { mutableStateOf(prefs.getString("resolution", "720p") ?: "720p") }
             var fps by remember { mutableIntStateOf(prefs.getInt("fps", 60)) }
@@ -155,6 +158,39 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    private fun recoverLastSessionIfPossible() {
+        val state = getSharedPreferences("recording", Context.MODE_PRIVATE)
+        if (!state.getBoolean("recording_was_active", false)) return
+        val path = state.getString("last_output_path", null)
+        val file = path?.let { File(it) }
+        var recovered = false
+        if (file != null && file.exists() && file.length() > 0L) {
+            val extractor = MediaExtractor()
+            try {
+                extractor.setDataSource(file.absolutePath)
+                recovered = extractor.trackCount > 0
+                if (recovered) {
+                    val values = ContentValues().apply {
+                        put(MediaStore.Video.Media.DISPLAY_NAME, "coldclip_recuperado_${System.currentTimeMillis()}.mp4")
+                        put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+                        if (Build.VERSION.SDK_INT >= 29) put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/Cold-clipador")
+                    }
+                    val uri = contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
+                    val output = uri?.let { contentResolver.openOutputStream(it) }
+                    if (output == null) recovered = false
+                    else output.use { stream -> FileInputStream(file).use { input -> input.copyTo(stream) } }
+                    if (recovered) file.delete()
+                }
+            } catch (_: Exception) {
+                recovered = false
+            } finally {
+                extractor.release()
+            }
+        }
+        state.edit().putBoolean("recording_was_active", false).apply()
+        Toast.makeText(this, if (recovered) "Uma gravação interrompida foi recuperada na galeria." else "Uma gravação foi interrompida. O arquivo temporário foi preservado, mas pode estar incompleto.", Toast.LENGTH_LONG).show()
     }
 
     private fun launchScreenCapture() {
