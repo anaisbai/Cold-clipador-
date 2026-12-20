@@ -35,6 +35,7 @@ class MainActivity : ComponentActivity() {
     private var requestedLowPower = true
     private var requestedAudio = RecorderService.AUDIO_MIC
     private var requestedTempWarning = true
+    private var requestedRecovery = true
 
     private val captureLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode == Activity.RESULT_OK && result.data != null) {
@@ -48,6 +49,7 @@ class MainActivity : ComponentActivity() {
                 putExtra(RecorderService.EXTRA_LOW_POWER, requestedLowPower)
                 putExtra(RecorderService.EXTRA_AUDIO, requestedAudio)
                 putExtra(RecorderService.EXTRA_TEMP_WARNING, requestedTempWarning)
+                putExtra(RecorderService.EXTRA_RECOVERY, requestedRecovery)
             }
             startForegroundService(serviceIntent)
             Toast.makeText(this, "Gravação iniciada", Toast.LENGTH_SHORT).show()
@@ -150,6 +152,7 @@ class MainActivity : ComponentActivity() {
                             requestedLowPower = lowPower
                             requestedAudio = audio
                             requestedTempWarning = tempWarning
+                            requestedRecovery = recovery
                             if (audio == RecorderService.AUDIO_MIC && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
                                 micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                             } else {
@@ -160,7 +163,7 @@ class MainActivity : ComponentActivity() {
                         OutlinedButton(onClick = { sendRecorderAction(RecorderService.ACTION_RESUME) }, modifier = Modifier.fillMaxWidth()) { Text("Continuar") }
                         OutlinedButton(onClick = { sendRecorderAction(RecorderService.ACTION_STOP) }, modifier = Modifier.fillMaxWidth()) { Text("Parar e salvar na galeria") }
                         Text(
-                            "Esta versão já aplica resolução, FPS, bitrate e microfone. O modo de clipe de 30 segundos, bolha flutuante, áudio interno e recuperação real ainda estão em desenvolvimento. Economia de bateria reduz a gravação para no máximo 720p/30 FPS.",
+                            "Esta versão inclui gravação, microfone, controles flutuantes e tentativa de recuperação de arquivos legíveis. O clipe automático dos últimos 30 segundos e o áudio interno ainda estão em desenvolvimento. Economia de bateria reduz a gravação para no máximo 720p/30 FPS.",
                             style = MaterialTheme.typography.bodySmall
                         )
                     }
