@@ -1,4 +1,7 @@
 package com.coldclipador
+import android.provider.MediaStore
+import java.io.FileInputStream
+import java.io.File
 
 import android.app.Activity
 import android.content.Context
