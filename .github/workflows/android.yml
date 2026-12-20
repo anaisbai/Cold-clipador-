@@ -1,7 +1,9 @@
 name: Android build
 on:
   push:
-    branches: [ "main" ]
+    branches:
+      - "main"
+      - "feature/manual-and-rolling-clips"
   pull_request:
     branches: [ "main" ]
   workflow_dispatch:
