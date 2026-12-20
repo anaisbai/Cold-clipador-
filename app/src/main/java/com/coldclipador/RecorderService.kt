@@ -675,10 +675,7 @@ class RecorderService : Service() {
             rollingSegments.clear()
             rollingSegments.add(nextFile)
             internalAudioFile = null
-            if (selectedAudioMode == AUDIO_INTERNAL && projection != null) {
-                internalAudioFile = File(nextFile.parentFile, "coldclip_audio_${System.currentTimeMillis()}.m4a")
-                internalAudioCapture = InternalAudioCapture(projection!!, internalAudioFile!!).also { it.start() }
-            }
+            startInternalAudioSafely(nextFile.parentFile)
             overlayTimer?.text = "00:00"
             updateNotification("Buffer contínuo • preparando clipe")
             getSharedPreferences("recording", MODE_PRIVATE).edit()
@@ -729,6 +726,27 @@ class RecorderService : Service() {
         }
     }
 
+
+
+    private fun startInternalAudioSafely(dir: File?, attempt: Int = 1) {
+        if (selectedAudioMode != AUDIO_INTERNAL || projection == null || !isRecordingStarted) return
+        val file = File(dir ?: filesDir, "coldclip_audio_${System.currentTimeMillis()}.m4a")
+        try {
+            val capture = InternalAudioCapture(projection!!, file)
+            capture.start()
+            internalAudioFile = file
+            internalAudioCapture = capture
+        } catch (e: Exception) {
+            android.util.Log.e("ColdClip", "Falha ao reiniciar áudio interno ($attempt)", e)
+            internalAudioFile = null
+            internalAudioCapture = null
+            if (attempt < 4) {
+                mainHandler.postDelayed({ startInternalAudioSafely(dir, attempt + 1) }, 700L)
+            } else {
+                Toast.makeText(this, "Áudio interno falhou: ${e.message ?: e.javaClass.simpleName}", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
 
     private fun stopRecording() {
         timerRunnable?.let { mainHandler.removeCallbacks(it) }
