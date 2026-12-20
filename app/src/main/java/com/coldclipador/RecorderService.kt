@@ -580,7 +580,7 @@ class RecorderService : Service() {
         }
         thermalListener = null
         removeFloatingControls()
-        val saved = if (isRecordingStarted && clipMode != CLIP_30_SECONDS) outputFile?.let { publishToGallery(it) } ?: false else false
+        if (isRecordingStarted && clipMode != CLIP_30_SECONDS) outputFile?.let { publishToGallery(it) }
         rollingPendingFile?.delete()
         rollingPendingFile = null
         // Os segmentos antigos pertencem ao worker que está montando o clipe.
