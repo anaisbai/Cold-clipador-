@@ -34,6 +34,8 @@ import java.io.FileInputStream
 class RecorderService : Service() {
     private var projection: MediaProjection? = null
     private var recorder: MediaRecorder? = null
+    private var internalAudioCapture: InternalAudioCapture? = null
+    private var internalAudioFile: File? = null
     private var display: VirtualDisplay? = null
     private var outputFile: File? = null
     private var paused = false
@@ -76,6 +78,7 @@ class RecorderService : Service() {
             val requestedBitrate = config.getIntExtra(EXTRA_BITRATE, 6)
             val lowPower = config.getBooleanExtra(EXTRA_LOW_POWER, true)
             val audioMode = config.getStringExtra(EXTRA_AUDIO) ?: AUDIO_MIC
+            require(audioMode != AUDIO_INTERNAL || Build.VERSION.SDK_INT >= 29) { "Áudio interno requer Android 10 ou superior." }
             val showThermalWarnings = config.getBooleanExtra(EXTRA_TEMP_WARNING, true)
             recoveryEnabled = config.getBooleanExtra(EXTRA_RECOVERY, true)
             val effectiveHeight = if (lowPower) minOf(requestedHeight, 720) else requestedHeight
@@ -117,6 +120,10 @@ class RecorderService : Service() {
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, surface, null, null
             )
             recorder?.start()
+            if (audioMode == AUDIO_INTERNAL) {
+                internalAudioFile = File(outputDir, "coldclip_audio_${System.currentTimeMillis()}.m4a")
+                internalAudioCapture = InternalAudioCapture(projection!!, internalAudioFile!!).also { it.start() }
+            }
             showFloatingControls()
             if (showThermalWarnings) monitorThermalState()
             updateNotification("Gravando • ${effectiveHeight}p • ${effectiveFps} FPS")
@@ -263,9 +270,15 @@ class RecorderService : Service() {
     }
 
     private fun stopRecording() {
+        try { internalAudioCapture?.stop() } catch (_: Exception) { }
+        internalAudioCapture = null
         try { recorder?.stop() } catch (_: Exception) { }
         try { recorder?.reset(); recorder?.release() } catch (_: Exception) { }
         recorder = null
+        internalAudioFile?.let { audio ->
+            try { outputFile?.let { video -> Mp4AudioMuxer.merge(video, audio) } } catch (_: Exception) { }
+        }
+        internalAudioFile = null
         display?.release(); display = null
         projectionCallback?.let { callback -> try { projection?.unregisterCallback(callback) } catch (_: Exception) { } }
         projectionCallback = null
@@ -339,6 +352,7 @@ class RecorderService : Service() {
         const val EXTRA_RECOVERY = "recovery_enabled"
         const val AUDIO_MIC = "microphone"
         const val AUDIO_NONE = "none"
+        const val AUDIO_INTERNAL = "internal"
         const val NOTIFICATION_ID = 42
     }
 }
