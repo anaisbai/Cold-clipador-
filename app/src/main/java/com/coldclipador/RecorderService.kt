@@ -50,6 +50,11 @@ class RecorderService : Service() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var overlayRoot: LinearLayout? = null
     private var overlayControls: LinearLayout? = null
+    private var overlayTimer: TextView? = null
+    private var recordingStartedAt = 0L
+    private var pausedDuration = 0L
+    private var pauseStartedAt = 0L
+    private var timerRunnable: Runnable? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -126,11 +131,14 @@ class RecorderService : Service() {
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, surface, null, null
             )
             recorder?.start()
+            recordingStartedAt = SystemClock.elapsedRealtime()
+            pausedDuration = 0L
+            pauseStartedAt = 0L
             if (audioMode == AUDIO_INTERNAL) {
                 internalAudioFile = File(outputDir, "coldclip_audio_${System.currentTimeMillis()}.m4a")
                 internalAudioCapture = InternalAudioCapture(projection!!, internalAudioFile!!).also { it.start() }
             }
-            if (clipMode == CLIP_MANUAL) showFloatingControls()
+            showFloatingControls()
             if (showThermalWarnings) monitorThermalState()
             updateNotification(if (clipMode == CLIP_30_SECONDS) "Clip de 30 segundos em andamento" else "Gravando • ${effectiveHeight}p • ${effectiveFps} FPS")
             if (clipMode == CLIP_30_SECONDS) scheduleThirtySecondStop()
@@ -150,8 +158,8 @@ class RecorderService : Service() {
                 setBackgroundColor(Color.argb(210, 25, 25, 25))
             }
             val bubble = TextView(this).apply {
-                text = "●"
-                textSize = 20f
+                text = if (clipMode == CLIP_MANUAL) "REC" else "30s"
+                textSize = 16f
                 gravity = Gravity.CENTER
                 setTextColor(Color.WHITE)
                 background = GradientDrawable().apply {
@@ -164,6 +172,13 @@ class RecorderService : Service() {
                         controls.visibility = if (controls.visibility == View.VISIBLE) View.GONE else View.VISIBLE
                     }
                 }
+            }
+            val timer = TextView(this).apply {
+                text = "00:00"
+                textSize = 14f
+                gravity = Gravity.CENTER
+                setTextColor(Color.WHITE)
+                setPadding(4, 6, 4, 6)
             }
             val controls = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
@@ -185,11 +200,14 @@ class RecorderService : Service() {
                 text = "Parar e salvar"
                 setOnClickListener { stopRecording() }
             }
-            controls.addView(pause)
-            controls.addView(stop)
+            if (clipMode == CLIP_MANUAL) {
+                controls.addView(pause)
+                controls.addView(stop)
+            }
             val bubbleSize = (56 * resources.displayMetrics.density).toInt()
             root.addView(bubble, LinearLayout.LayoutParams(bubbleSize, bubbleSize))
-            root.addView(controls)
+            root.addView(timer)
+            if (clipMode == CLIP_MANUAL) root.addView(controls)
             val params = WindowManager.LayoutParams(
                 WindowManager.LayoutParams.WRAP_CONTENT,
                 WindowManager.LayoutParams.WRAP_CONTENT,
@@ -230,8 +248,34 @@ class RecorderService : Service() {
             wm.addView(root, params)
             overlayRoot = root
             overlayControls = controls
+            overlayTimer = timer
+            startOverlayTimer()
         } catch (_: Exception) {
             removeFloatingControls()
+        }
+    }
+
+    private fun startOverlayTimer() {
+        timerRunnable?.let { mainHandler.removeCallbacks(it) }
+        val task = object : Runnable {
+            override fun run() {
+                val now = SystemClock.elapsedRealtime()
+                val activePause = if (paused && pauseStartedAt > 0L) now - pauseStartedAt else 0L
+                val elapsed = ((now - recordingStartedAt - pausedDuration - activePause) / 1000L).coerceAtLeast(0L)
+                val minutes = elapsed / 60L
+                val seconds = elapsed % 60L
+                overlayTimer?.text = String.format(java.util.Locale.getDefault(), "%02d:%02d", minutes, seconds)
+                mainHandler.postDelayed(this, 500L)
+            }
+        }
+        timerRunnable = task
+        mainHandler.post(task)
+    }
+
+    private fun updateOverlayPauseButton() {
+        val controls = overlayControls ?: return
+        if (controls.childCount > 0 && controls.getChildAt(0) is Button) {
+            (controls.getChildAt(0) as Button).text = if (paused) "Continuar" else "Pausar"
         }
     }
 
@@ -239,8 +283,11 @@ class RecorderService : Service() {
         try {
             overlayRoot?.let { (getSystemService(WINDOW_SERVICE) as WindowManager).removeView(it) }
         } catch (_: Exception) { }
+        timerRunnable?.let { mainHandler.removeCallbacks(it) }
+        timerRunnable = null
         overlayRoot = null
         overlayControls = null
+        overlayTimer = null
     }
 
     private fun monitorThermalState() {
@@ -261,6 +308,8 @@ class RecorderService : Service() {
             try {
                 recorder?.pause()
                 paused = true
+                pauseStartedAt = SystemClock.elapsedRealtime()
+                updateOverlayPauseButton()
                 updateNotification("Gravação pausada")
                 Toast.makeText(this, "Gravação pausada", Toast.LENGTH_SHORT).show()
             } catch (_: Exception) {
@@ -273,7 +322,10 @@ class RecorderService : Service() {
         if (Build.VERSION.SDK_INT >= 24 && recorder != null && paused && clipMode == CLIP_MANUAL) {
             try {
                 recorder?.resume()
+                pausedDuration += (SystemClock.elapsedRealtime() - pauseStartedAt).coerceAtLeast(0L)
+                pauseStartedAt = 0L
                 paused = false
+                updateOverlayPauseButton()
                 updateNotification("Gravação em andamento")
                 Toast.makeText(this, "Gravação continuada", Toast.LENGTH_SHORT).show()
             } catch (_: Exception) {
@@ -293,6 +345,8 @@ class RecorderService : Service() {
     private fun stopRecording(autoClip: Boolean = false) {
         autoStopRunnable?.let { mainHandler.removeCallbacks(it) }
         autoStopRunnable = null
+        timerRunnable?.let { mainHandler.removeCallbacks(it) }
+        timerRunnable = null
         try { internalAudioCapture?.stop() } catch (_: Exception) { }
         internalAudioCapture = null
         try { recorder?.stop() } catch (_: Exception) { }
