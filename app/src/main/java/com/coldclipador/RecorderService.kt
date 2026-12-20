@@ -44,8 +44,6 @@ class RecorderService : Service() {
     private var isRecordingStarted = false
     private var clipMode = CLIP_MANUAL
     private var selectedAudioMode = AUDIO_MIC
-    private var autoStopAtElapsed = 0L
-    private var autoStopRunnable: Runnable? = null
     private var recoveryEnabled = true
     private var thermalListener: PowerManager.OnThermalStatusChangedListener? = null
     private var projectionCallback: MediaProjection.Callback? = null
@@ -459,7 +457,7 @@ class RecorderService : Service() {
                     rollingSegments.add(started)
                     while (rollingSegments.size > 6) {
                         val old = rollingSegments.removeAt(0)
-                        if (old != outputFile) old.delete()
+                        old.delete()
                     }
                 }
                 val next = File(outputDirectory ?: filesDir, "rolling_${System.currentTimeMillis()}_${rollingSequence++}.mp4")
@@ -559,17 +557,8 @@ class RecorderService : Service() {
         }
     }
 
-    private fun scheduleThirtySecondStop(remainingMs: Long = 30_000L) {
-        autoStopRunnable?.let { mainHandler.removeCallbacks(it) }
-        autoStopAtElapsed = SystemClock.elapsedRealtime() + remainingMs
-        val task = Runnable { if (recorder != null && !paused) stopRecording(autoClip = true) }
-        autoStopRunnable = task
-        mainHandler.postDelayed(task, remainingMs)
-    }
 
-    private fun stopRecording(autoClip: Boolean = false) {
-        autoStopRunnable?.let { mainHandler.removeCallbacks(it) }
-        autoStopRunnable = null
+    private fun stopRecording() {
         timerRunnable?.let { mainHandler.removeCallbacks(it) }
         timerRunnable = null
         try { internalAudioCapture?.stop() } catch (_: Exception) { }
@@ -598,11 +587,6 @@ class RecorderService : Service() {
         // Não os apague antes de o remux terminar.
         if (!isSavingRollingClip) rollingSegments.forEach { if (it != outputFile) it.delete() }
         rollingSegments.clear()
-        if (autoClip) {
-            mainHandler.post {
-                Toast.makeText(this, if (saved) "✓ Clip de 30 segundos salvo na galeria!" else "Não foi possível salvar o clip na galeria.", Toast.LENGTH_LONG).show()
-            }
-        }
         getSharedPreferences("recording", MODE_PRIVATE).edit()
             .putBoolean("recording_was_active", false).apply()
         stopForeground(STOP_FOREGROUND_REMOVE)
