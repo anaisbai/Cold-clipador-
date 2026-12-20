@@ -37,6 +37,7 @@ class MainActivity : ComponentActivity() {
     private var requestedBitrate = 6
     private var requestedLowPower = false
     private var requestedAudio = RecorderService.AUDIO_MIC
+    private var requestedClipMode = RecorderService.CLIP_MANUAL
     private var requestedTempWarning = true
     private var requestedRecovery = true
 
@@ -51,6 +52,7 @@ class MainActivity : ComponentActivity() {
                 putExtra(RecorderService.EXTRA_BITRATE, requestedBitrate)
                 putExtra(RecorderService.EXTRA_LOW_POWER, requestedLowPower)
                 putExtra(RecorderService.EXTRA_AUDIO, requestedAudio)
+                putExtra(RecorderService.EXTRA_CLIP_MODE, requestedClipMode)
                 putExtra(RecorderService.EXTRA_TEMP_WARNING, requestedTempWarning)
                 putExtra(RecorderService.EXTRA_RECOVERY, requestedRecovery)
             }
@@ -82,6 +84,7 @@ class MainActivity : ComponentActivity() {
             var tempWarning by remember { mutableStateOf(prefs.getBoolean("temp_warning", true)) }
             var recovery by remember { mutableStateOf(prefs.getBoolean("recovery", true)) }
             var audio by remember { mutableStateOf(prefs.getString("audio", RecorderService.AUDIO_MIC) ?: RecorderService.AUDIO_MIC) }
+            var clipMode by remember { mutableStateOf(prefs.getString("clip_mode", RecorderService.CLIP_MANUAL) ?: RecorderService.CLIP_MANUAL) }
             var performance by remember { mutableStateOf("Ainda não testado") }
 
             MaterialTheme {
@@ -107,6 +110,22 @@ class MainActivity : ComponentActivity() {
                         }
                         Text("Bitrate: $bitrate Mbps")
                         Slider(value = bitrate.toFloat(), onValueChange = { bitrate = it.toInt().coerceIn(4, 8); prefs.edit().putInt("bitrate", bitrate).apply() }, valueRange = 4f..8f, steps = 3)
+                        Text("Modo de clipagem")
+                        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                            RadioButton(selected = clipMode == RecorderService.CLIP_30_SECONDS, onClick = {
+                                clipMode = RecorderService.CLIP_30_SECONDS
+                                prefs.edit().putString("clip_mode", clipMode).apply()
+                            })
+                            Text("Clipar 30 segundos", Modifier.padding(top = 12.dp))
+                        }
+                        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                            RadioButton(selected = clipMode == RecorderService.CLIP_MANUAL, onClick = {
+                                clipMode = RecorderService.CLIP_MANUAL
+                                prefs.edit().putString("clip_mode", clipMode).apply()
+                            })
+                            Text("Clipar manual (sem limite)", Modifier.padding(top = 12.dp))
+                        }
+                        Text(if (clipMode == RecorderService.CLIP_30_SECONDS) "O vídeo será encerrado e salvo automaticamente após 30 segundos." else "A gravação continua até você pausar ou tocar em Parar e salvar na galeria.", style = MaterialTheme.typography.bodySmall)
                         Text("Áudio")
                         Row {
                             RadioButton(selected = audio == RecorderService.AUDIO_MIC, onClick = {
@@ -164,6 +183,7 @@ class MainActivity : ComponentActivity() {
                             requestedBitrate = bitrate
                             requestedLowPower = lowPower
                             requestedAudio = audio
+                            requestedClipMode = clipMode
                             requestedTempWarning = tempWarning
                             requestedRecovery = recovery
                             if (audio != RecorderService.AUDIO_NONE && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
