@@ -60,7 +60,7 @@ class InternalAudioCapture(
         val codecFormat = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, sampleRate, 2)
         codecFormat.setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
         codecFormat.setInteger(MediaFormat.KEY_BIT_RATE, 128000)
-        codecFormat.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, minBuffer)
+        codecFormat.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 16384)
         codec.configure(codecFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
 
         recorder = audioRecord
@@ -92,9 +92,10 @@ class InternalAudioCapture(
                         if (inputIndex >= 0) {
                             val input = codec.getInputBuffer(inputIndex)!!
                             input.clear()
-                            input.put(pcm, 0, read)
+                            val n = minOf(read, input.remaining())
+                            input.put(pcm, 0, n)
                             val elapsedUs = ((System.nanoTime() - firstSampleNs) / 1000L).coerceAtLeast(0L)
-                            codec.queueInputBuffer(inputIndex, 0, read, elapsedUs, 0)
+                            codec.queueInputBuffer(inputIndex, 0, n, elapsedUs, 0)
                         }
                     }
                 } else if (!inputEnded) {
