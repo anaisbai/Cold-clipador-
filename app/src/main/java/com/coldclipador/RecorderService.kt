@@ -4,6 +4,7 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
+import android.content.ContentValues
 import android.content.Intent
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
@@ -12,59 +13,126 @@ import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
+import android.provider.MediaStore
 import android.util.DisplayMetrics
 import android.view.Surface
 import android.view.WindowManager
 import java.io.File
+import java.io.FileInputStream
 
 class RecorderService : Service() {
     private var projection: MediaProjection? = null
     private var recorder: MediaRecorder? = null
     private var display: VirtualDisplay? = null
+    private var outputFile: File? = null
+    private var paused = false
+    private var thermalListener: PowerManager.OnThermalStatusChangedListener? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> stopRecording()
+            ACTION_PAUSE -> pauseRecording()
+            ACTION_RESUME -> resumeRecording()
             ACTION_START -> {
-                startForeground(NOTIFICATION_ID, notification())
+                startForeground(NOTIFICATION_ID, notification("Preparando gravação"))
                 val code = intent.getIntExtra(EXTRA_RESULT_CODE, 0)
                 @Suppress("DEPRECATION")
                 val data = intent.getParcelableExtra<Intent>(EXTRA_RESULT_DATA)
-                if (data != null) startCapture(code, data)
+                if (data != null) startCapture(code, data, intent)
             }
         }
         return START_NOT_STICKY
     }
 
-    private fun startCapture(resultCode: Int, data: Intent) {
+    private fun startCapture(resultCode: Int, data: Intent, config: Intent) {
         try {
             val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
             projection = manager.getMediaProjection(resultCode, data)
+
             val metrics = DisplayMetrics()
             @Suppress("DEPRECATION")
             (getSystemService(WINDOW_SERVICE) as WindowManager).defaultDisplay.getRealMetrics(metrics)
-            val width = (metrics.widthPixels / 2) * 2
-            val height = (metrics.heightPixels / 2) * 2
+
+            val requestedHeight = config.getIntExtra(EXTRA_HEIGHT, 720)
+            val requestedFps = config.getIntExtra(EXTRA_FPS, 60)
+            val requestedBitrate = config.getIntExtra(EXTRA_BITRATE, 6)
+            val lowPower = config.getBooleanExtra(EXTRA_LOW_POWER, true)
+            val audioMode = config.getStringExtra(EXTRA_AUDIO) ?: AUDIO_MIC
+            val effectiveHeight = if (lowPower) minOf(requestedHeight, 720) else requestedHeight
+            val effectiveFps = if (lowPower) minOf(requestedFps, 30) else requestedFps
+            val effectiveBitrate = if (lowPower) minOf(requestedBitrate, 5) else requestedBitrate
+
+            val scale = effectiveHeight.toFloat() / metrics.heightPixels.toFloat()
+            val width = ((metrics.widthPixels * scale).toInt() / 2) * 2
+            val height = ((metrics.heightPixels * scale).toInt() / 2) * 2
+
             val outputDir = getExternalFilesDir("Recordings") ?: filesDir
-            val output = File(outputDir, "coldclip_${System.currentTimeMillis()}.mp4")
+            outputFile = File(outputDir, "coldclip_${System.currentTimeMillis()}.mp4")
+            getSharedPreferences("recording", MODE_PRIVATE).edit()
+                .putString("last_output_path", outputFile?.absolutePath)
+                .putBoolean("recording_was_active", true).apply()
+
             recorder = if (Build.VERSION.SDK_INT >= 31) MediaRecorder(this) else MediaRecorder()
             recorder?.apply {
                 setVideoSource(MediaRecorder.VideoSource.SURFACE)
+                if (audioMode == AUDIO_MIC) setAudioSource(MediaRecorder.AudioSource.MIC)
                 setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
                 setVideoEncoder(MediaRecorder.VideoEncoder.H264)
-                setVideoSize(width.coerceAtMost(1920), height.coerceAtMost(1080))
-                setVideoFrameRate(30)
-                setVideoEncodingBitRate(6_000_000)
-                setOutputFile(output.absolutePath)
+                if (audioMode == AUDIO_MIC) setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+                setVideoSize(width.coerceAtLeast(2), height.coerceAtLeast(2))
+                setVideoFrameRate(effectiveFps)
+                setVideoEncodingBitRate(effectiveBitrate * 1_000_000)
+                if (audioMode == AUDIO_MIC) setAudioEncodingBitRate(128_000)
+                setOutputFile(outputFile!!.absolutePath)
                 prepare()
             }
+
             val surface: Surface = recorder!!.surface
-            display = projection?.createVirtualDisplay("ColdClipador", width, height, metrics.densityDpi, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, surface, null, null)
+            display = projection?.createVirtualDisplay(
+                "ColdClipador", width, height, metrics.densityDpi,
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, surface, null, null
+            )
             recorder?.start()
+            monitorThermalState()
+            updateNotification("Gravando • ${effectiveHeight}p • ${effectiveFps} FPS")
         } catch (_: Exception) {
             stopRecording()
+        }
+    }
+
+    private fun monitorThermalState() {
+        if (Build.VERSION.SDK_INT < 29) return
+        val power = getSystemService(POWER_SERVICE) as PowerManager
+        thermalListener = PowerManager.OnThermalStatusChangedListener { status ->
+            if (status >= PowerManager.THERMAL_STATUS_SEVERE) {
+                updateNotification("Temperatura alta: considere pausar a gravação")
+            } else if (status >= PowerManager.THERMAL_STATUS_MODERATE) {
+                updateNotification("Aparelho aquecendo • monitore o desempenho")
+            }
+        }
+        power.addThermalStatusListener(mainExecutor, thermalListener!!)
+    }
+
+    private fun pauseRecording() {
+        if (Build.VERSION.SDK_INT >= 24 && recorder != null && !paused) {
+            try {
+                recorder?.pause()
+                paused = true
+                updateNotification("Gravação pausada")
+            } catch (_: Exception) { }
+        }
+    }
+
+    private fun resumeRecording() {
+        if (Build.VERSION.SDK_INT >= 24 && recorder != null && paused) {
+            try {
+                recorder?.resume()
+                paused = false
+                updateNotification("Gravação em andamento")
+            } catch (_: Exception) { }
         }
     }
 
@@ -74,28 +142,73 @@ class RecorderService : Service() {
         recorder = null
         display?.release(); display = null
         projection?.stop(); projection = null
+        if (Build.VERSION.SDK_INT >= 29) {
+            val power = getSystemService(POWER_SERVICE) as PowerManager
+            thermalListener?.let { try { power.removeThermalStatusListener(it) } catch (_: Exception) { } }
+        }
+        thermalListener = null
+        outputFile?.let { publishToGallery(it) }
+        getSharedPreferences("recording", MODE_PRIVATE).edit()
+            .putBoolean("recording_was_active", false).apply()
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
 
-    private fun notification(): Notification {
-        val channelId = "coldclip_recording"
-        val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
-        if (Build.VERSION.SDK_INT >= 26) nm.createNotificationChannel(NotificationChannel(channelId, "Gravação de tela", NotificationManager.IMPORTANCE_LOW))
-        return if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, channelId)
-            .setContentTitle("Cold-clipador gravando").setContentText("Gravação de tela em andamento")
-            .setSmallIcon(android.R.drawable.presence_video_online).build()
-        else Notification.Builder(this)
-            .setContentTitle("Cold-clipador gravando").setSmallIcon(android.R.drawable.presence_video_online).build()
+    private fun publishToGallery(file: File) {
+        if (!file.exists() || file.length() == 0L) return
+        try {
+            val values = ContentValues().apply {
+                put(MediaStore.Video.Media.DISPLAY_NAME, file.name)
+                put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+                if (Build.VERSION.SDK_INT >= 29) put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/Cold-clipador")
+            }
+            val uri = contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values) ?: return
+            contentResolver.openOutputStream(uri)?.use { output ->
+                FileInputStream(file).use { input -> input.copyTo(output) }
+            }
+            file.delete()
+            updateNotification("Vídeo salvo na galeria")
+        } catch (_: Exception) { }
     }
 
-    override fun onDestroy() { stopRecording(); super.onDestroy() }
+    private fun notification(message: String): Notification {
+        val channelId = "coldclip_recording"
+        val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+        if (Build.VERSION.SDK_INT >= 26) nm.createNotificationChannel(
+            NotificationChannel(channelId, "Gravação de tela", NotificationManager.IMPORTANCE_LOW)
+        )
+        return if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, channelId)
+            .setContentTitle("Cold-clipador").setContentText(message)
+            .setSmallIcon(android.R.drawable.presence_video_online).build()
+        else Notification.Builder(this)
+            .setContentTitle("Cold-clipador").setContentText(message)
+            .setSmallIcon(android.R.drawable.presence_video_online).build()
+    }
+
+    private fun updateNotification(message: String) {
+        val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+        nm.notify(NOTIFICATION_ID, notification(message))
+    }
+
+    override fun onDestroy() {
+        if (recorder != null) stopRecording()
+        super.onDestroy()
+    }
 
     companion object {
         const val ACTION_START = "com.coldclipador.START"
         const val ACTION_STOP = "com.coldclipador.STOP"
+        const val ACTION_PAUSE = "com.coldclipador.PAUSE"
+        const val ACTION_RESUME = "com.coldclipador.RESUME"
         const val EXTRA_RESULT_CODE = "result_code"
         const val EXTRA_RESULT_DATA = "result_data"
+        const val EXTRA_HEIGHT = "height"
+        const val EXTRA_FPS = "fps"
+        const val EXTRA_BITRATE = "bitrate"
+        const val EXTRA_LOW_POWER = "low_power"
+        const val EXTRA_AUDIO = "audio"
+        const val AUDIO_MIC = "microphone"
+        const val AUDIO_NONE = "none"
         const val NOTIFICATION_ID = 42
     }
 }
