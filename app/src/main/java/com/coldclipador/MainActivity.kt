@@ -125,7 +125,7 @@ class MainActivity : ComponentActivity() {
                             })
                             Text("Clipar manual (sem limite)", Modifier.padding(top = 12.dp))
                         }
-                        Text(if (clipMode == RecorderService.CLIP_30_SECONDS) "O vídeo será encerrado e salvo automaticamente após 30 segundos." else "A captura fica preparada. Toque na bolinha REC para começar; depois você pode pausar ou salvar.", style = MaterialTheme.typography.bodySmall)
+                        Text(if (clipMode == RecorderService.CLIP_30_SECONDS) "O app mantém um buffer contínuo. Toque na bolinha CLIP para salvar os 30 segundos anteriores; a captura continua para o próximo clipe." else "A captura fica preparada. Toque na bolinha REC para começar; depois você pode pausar ou salvar.", style = MaterialTheme.typography.bodySmall)
                         Text("Áudio")
                         Row {
                             RadioButton(selected = audio == RecorderService.AUDIO_MIC, onClick = {
