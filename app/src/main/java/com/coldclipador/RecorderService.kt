@@ -65,6 +65,7 @@ class RecorderService : Service() {
     private val rollingSegments = mutableListOf<File>()
     private var rollingPendingFile: File? = null
     private var rollingSequence = 0L
+    private var isSavingRollingClip = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -478,8 +479,8 @@ class RecorderService : Service() {
      * Em seguida reinicia o buffer mantendo a projeção e a bolinha ativas.
      */
     private fun saveRollingClip() {
-        if (clipMode != CLIP_30_SECONDS || !isRecordingStarted || recorder == null) return
-        val now = SystemClock.elapsedRealtime()
+        if (clipMode != CLIP_30_SECONDS || !isRecordingStarted || recorder == null || isSavingRollingClip) return
+        isSavingRollingClip = true
         try {
             try { internalAudioCapture?.stop() } catch (_: Exception) { }
             internalAudioCapture = null
@@ -489,31 +490,12 @@ class RecorderService : Service() {
             isRecordingStarted = false
 
             val segments = rollingSegments.filter { it.exists() && it.length() > 0L }.toList()
-            val full = File(outputDirectory ?: filesDir, "rolling_full_${System.currentTimeMillis()}.mp4")
-            val clip = File(outputDirectory ?: filesDir, "coldclip_${System.currentTimeMillis()}.mp4")
-            check(segments.isNotEmpty()) { "O buffer ainda não tem segmentos gravados." }
-            Mp4SegmentMerger.merge(segments, full)
-
-            internalAudioFile?.let { audio ->
-                if (selectedAudioMode == AUDIO_INTERNAL && audio.exists() && audio.length() > 0L) {
-                    Mp4AudioMuxer.merge(full, audio)
-                }
-            }
-            internalAudioFile = null
-            Mp4ClipTrimmer.trimLastWindow(full, clip, 30_000_000L)
-            full.delete()
-            segments.forEach { it.delete() }
-            rollingPendingFile?.delete()
+            val audioForClip = internalAudioFile
+            val pending = rollingPendingFile
+            pending?.delete()
             rollingPendingFile = null
 
-            val saved = publishToGallery(clip)
-            Toast.makeText(
-                this,
-                if (saved) "Clipe dos últimos 30 segundos salvo!"
-                else "Não foi possível salvar o clipe. Aguarde mais alguns segundos e tente novamente.",
-                Toast.LENGTH_LONG
-            ).show()
-
+            // Reinicia a captura primeiro; a montagem pesada acontece em outra thread.
             val nextFile = File(outputDirectory ?: filesDir, "coldclip_${System.currentTimeMillis()}.mp4")
             val nextRecorder = createPreparedRecorder(nextFile)
             configureRollingRecorder(nextRecorder, nextFile)
@@ -525,18 +507,54 @@ class RecorderService : Service() {
             recordingStartedAt = SystemClock.elapsedRealtime()
             rollingSegments.clear()
             rollingSegments.add(nextFile)
+            internalAudioFile = null
             if (selectedAudioMode == AUDIO_INTERNAL && projection != null) {
                 internalAudioFile = File(nextFile.parentFile, "coldclip_audio_${System.currentTimeMillis()}.m4a")
                 internalAudioCapture = InternalAudioCapture(projection!!, internalAudioFile!!).also { it.start() }
             }
             overlayTimer?.text = "00:00"
-            updateNotification("Buffer de 30 segundos em andamento")
+            updateNotification("Buffer contínuo • preparando clipe")
             getSharedPreferences("recording", MODE_PRIVATE).edit()
                 .putString("last_output_path", if (recoveryEnabled) nextFile.absolutePath else null)
                 .putBoolean("recording_was_active", recoveryEnabled).apply()
+
+            Thread({
+                val full = File(outputDirectory ?: filesDir, "rolling_full_${System.currentTimeMillis()}.mp4")
+                val clip = File(outputDirectory ?: filesDir, "coldclip_${System.currentTimeMillis()}.mp4")
+                var saved = false
+                var errorMessage: String? = null
+                try {
+                    check(segments.isNotEmpty()) { "O buffer ainda não tem segmentos gravados." }
+                    Mp4SegmentMerger.merge(segments, full)
+                    if (selectedAudioMode == AUDIO_INTERNAL && audioForClip != null &&
+                        audioForClip.exists() && audioForClip.length() > 0L) {
+                        Mp4AudioMuxer.merge(full, audioForClip)
+                    }
+                    Mp4ClipTrimmer.trimLastWindow(full, clip, 30_000_000L)
+                    saved = publishToGallery(clip)
+                    if (!saved) errorMessage = "Não foi possível salvar o clipe na galeria."
+                } catch (error: Exception) {
+                    errorMessage = error.message ?: "Falha ao montar o clipe."
+                } finally {
+                    full.delete()
+                    segments.forEach { it.delete() }
+                    audioForClip?.delete()
+                    mainHandler.post {
+                        isSavingRollingClip = false
+                        Toast.makeText(
+                            this,
+                            if (saved) "Clipe dos últimos 30 segundos salvo!"
+                            else "Falha ao salvar clipe: ${errorMessage ?: "erro desconhecido"}",
+                            Toast.LENGTH_LONG
+                        ).show()
+                        updateNotification("Buffer contínuo • toque em CLIP para salvar")
+                    }
+                }
+            }, "ColdClip-RollingMux").start()
         } catch (error: Exception) {
-            Toast.makeText(this, "Erro ao criar o clipe: ${error.message ?: "falha desconhecida"}", Toast.LENGTH_LONG).show()
-            updateNotification("Erro ao salvar clipe. A captura foi encerrada.")
+            isSavingRollingClip = false
+            Toast.makeText(this, "Erro ao continuar o buffer: ${error.message ?: "falha desconhecida"}", Toast.LENGTH_LONG).show()
+            updateNotification("Erro no buffer. A captura foi encerrada.")
             stopRecording()
         }
     }
