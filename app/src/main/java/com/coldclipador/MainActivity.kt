@@ -42,6 +42,11 @@ class MainActivity : ComponentActivity() {
     private var requestedRecovery = true
 
     private val captureLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (requestedClipMode == RecorderService.CLIP_30_SECONDS &&
+            Build.VERSION.SDK_INT >= 23 && !Settings.canDrawOverlays(this)) {
+            Toast.makeText(this, "A bolinha CLIP precisa da permissão 'Sobrepor a outros apps'.", Toast.LENGTH_LONG).show()
+            return@registerForActivityResult
+        }
         if (result.resultCode == Activity.RESULT_OK && result.data != null) {
             val serviceIntent = Intent(this, RecorderService::class.java).apply {
                 action = RecorderService.ACTION_START
@@ -65,10 +70,10 @@ class MainActivity : ComponentActivity() {
         if (granted) requestOverlayPermission() else Toast.makeText(this, "Permissão do microfone necessária para gravar áudio.", Toast.LENGTH_LONG).show()
     }
     private val overlayPermissionLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-        if (Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(this)) launchScreenCapture()
-        else {
-            Toast.makeText(this, "Sem a permissão de sobreposição, a gravação inicia sem a bolha flutuante.", Toast.LENGTH_LONG).show()
+        if (Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(this)) {
             launchScreenCapture()
+        } else {
+            Toast.makeText(this, "Ative 'Permitir sobreposição a outros apps' para usar a bolinha CLIP. A captura não será iniciada sem essa permissão.", Toast.LENGTH_LONG).show()
         }
     }
 
