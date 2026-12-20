@@ -55,7 +55,7 @@ class RecorderService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            ACTION_STOP -> stopRecording()
+            ACTION_STOP, ACTION_STOP_ALL -> stopRecording()
             ACTION_PAUSE -> pauseRecording()
             ACTION_RESUME -> resumeRecording()
             ACTION_START -> {
@@ -368,6 +368,7 @@ class RecorderService : Service() {
     companion object {
         const val ACTION_START = "com.coldclipador.START"
         const val ACTION_STOP = "com.coldclipador.STOP"
+        const val ACTION_STOP_ALL = "com.coldclipador.STOP_ALL"
         const val ACTION_PAUSE = "com.coldclipador.PAUSE"
         const val ACTION_RESUME = "com.coldclipador.RESUME"
         const val EXTRA_RESULT_CODE = "result_code"
