@@ -22,6 +22,7 @@ import android.view.Surface
 import android.view.WindowManager
 import android.graphics.Color
 import android.graphics.PixelFormat
+import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.View
 import android.widget.Button
@@ -132,8 +133,16 @@ class RecorderService : Service() {
                 setPadding(8, 8, 8, 8)
                 setBackgroundColor(Color.argb(210, 25, 25, 25))
             }
-            val bubble = Button(this).apply {
-                text = "● REC"
+            val bubble = TextView(this).apply {
+                text = "●"
+                textSize = 20f
+                gravity = Gravity.CENTER
+                setTextColor(Color.WHITE)
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(Color.rgb(190, 35, 45))
+                }
+                contentDescription = "Controles de gravação"
                 setOnClickListener {
                     overlayControls?.let { controls ->
                         controls.visibility = if (controls.visibility == View.VISIBLE) View.GONE else View.VISIBLE
@@ -162,7 +171,8 @@ class RecorderService : Service() {
             }
             controls.addView(pause)
             controls.addView(stop)
-            root.addView(bubble)
+            val bubbleSize = (56 * resources.displayMetrics.density).toInt()
+            root.addView(bubble, LinearLayout.LayoutParams(bubbleSize, bubbleSize))
             root.addView(controls)
             val params = WindowManager.LayoutParams(
                 WindowManager.LayoutParams.WRAP_CONTENT,
