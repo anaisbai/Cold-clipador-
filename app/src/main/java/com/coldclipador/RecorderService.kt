@@ -121,7 +121,7 @@ class RecorderService : Service() {
                 .putString("last_output_path", if (recoveryEnabled) outputFile?.absolutePath else null)
                 .putBoolean("recording_was_active", recoveryEnabled).apply()
 
-            recorder = createPreparedRecorder(outputFile!!)
+            recorder = createPreparedRecorder(outputFile!!, clipMode == CLIP_30_SECONDS)
             if (clipMode == CLIP_30_SECONDS) configureRollingRecorder(recorder!!, outputFile!!)
 
             val surface: Surface = recorder!!.surface
@@ -165,6 +165,7 @@ class RecorderService : Service() {
             if (showThermalWarnings) monitorThermalState()
             updateNotification(if (clipMode == CLIP_30_SECONDS) "Buffer contínuo • toque em CLIP para salvar os últimos 30 s" else "Pronto • toque em REC para começar")
         } catch (error: Exception) {
+            android.util.Log.e("ColdClip", "Falha ao iniciar captura", error)
             val detail = error.message ?: error.javaClass.simpleName
             mainHandler.post {
                 Toast.makeText(this, "Falha ao iniciar CLIP: $detail", Toast.LENGTH_LONG).show()
@@ -495,7 +496,7 @@ class RecorderService : Service() {
         }
     }
 
-    private fun createPreparedRecorder(file: File): MediaRecorder {
+    private fun createPreparedRecorder(file: File, rolling: Boolean = false): MediaRecorder {
         val result = if (Build.VERSION.SDK_INT >= 31) MediaRecorder(this) else MediaRecorder()
         result.apply {
             setVideoSource(MediaRecorder.VideoSource.SURFACE)
@@ -507,6 +508,7 @@ class RecorderService : Service() {
             setVideoFrameRate(videoFps)
             setVideoEncodingBitRate(videoBitrate)
             if (selectedAudioMode == AUDIO_MIC) setAudioEncodingBitRate(128_000)
+            if (rolling) setMaxFileSize(8L * 1024L * 1024L)
             setOutputFile(file.absolutePath)
             prepare()
         }
@@ -595,13 +597,12 @@ class RecorderService : Service() {
         rollingSegments.clear()
         rollingSegments.add(firstFile)
         rollingPendingFile = File(firstFile.parentFile, "rolling_${System.currentTimeMillis()}_${rollingSequence++}.mp4")
-        target.setMaxFileSize(8L * 1024L * 1024L)
         target.setNextOutputFile(rollingPendingFile!!)
         target.setOnInfoListener { active, what, _ ->
             if (what == MediaRecorder.MEDIA_RECORDER_INFO_NEXT_OUTPUT_FILE_STARTED) {
                 rollingPendingFile?.let { started ->
                     rollingSegments.add(started)
-                    while (rollingSegments.size > 6) {
+                    while (rollingSegments.size > 8) {
                         val old = rollingSegments.removeAt(0)
                         old.delete()
                     }
@@ -641,7 +642,7 @@ class RecorderService : Service() {
 
             // Reinicia a captura primeiro; a montagem pesada acontece em outra thread.
             val nextFile = File(outputDirectory ?: filesDir, "coldclip_${System.currentTimeMillis()}.mp4")
-            val nextRecorder = createPreparedRecorder(nextFile)
+            val nextRecorder = createPreparedRecorder(nextFile, rolling = true)
             configureRollingRecorder(nextRecorder, nextFile)
             display?.setSurface(nextRecorder.surface)
             nextRecorder.start()
