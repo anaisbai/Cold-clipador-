@@ -16,6 +16,8 @@ import android.os.IBinder
 import android.os.PowerManager
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
+import android.widget.Toast
 import android.provider.MediaStore
 import android.util.DisplayMetrics
 import android.view.Surface
@@ -39,6 +41,9 @@ class RecorderService : Service() {
     private var display: VirtualDisplay? = null
     private var outputFile: File? = null
     private var paused = false
+    private var clipMode = CLIP_MANUAL
+    private var autoStopAtElapsed = 0L
+    private var autoStopRunnable: Runnable? = null
     private var recoveryEnabled = true
     private var thermalListener: PowerManager.OnThermalStatusChangedListener? = null
     private var projectionCallback: MediaProjection.Callback? = null
@@ -78,6 +83,7 @@ class RecorderService : Service() {
             val requestedBitrate = config.getIntExtra(EXTRA_BITRATE, 6)
             val lowPower = config.getBooleanExtra(EXTRA_LOW_POWER, true)
             val audioMode = config.getStringExtra(EXTRA_AUDIO) ?: AUDIO_MIC
+            clipMode = config.getStringExtra(EXTRA_CLIP_MODE) ?: CLIP_MANUAL
             require(audioMode != AUDIO_INTERNAL || Build.VERSION.SDK_INT >= 29) { "Áudio interno requer Android 10 ou superior." }
             val showThermalWarnings = config.getBooleanExtra(EXTRA_TEMP_WARNING, true)
             recoveryEnabled = config.getBooleanExtra(EXTRA_RECOVERY, true)
@@ -126,7 +132,8 @@ class RecorderService : Service() {
             }
             showFloatingControls()
             if (showThermalWarnings) monitorThermalState()
-            updateNotification("Gravando • ${effectiveHeight}p • ${effectiveFps} FPS")
+            updateNotification(if (clipMode == CLIP_30_SECONDS) "Clip de 30 segundos em andamento" else "Gravando • ${effectiveHeight}p • ${effectiveFps} FPS")
+            if (clipMode == CLIP_30_SECONDS) scheduleThirtySecondStop()
         } catch (_: Exception) {
             stopRecording()
         }
@@ -254,6 +261,11 @@ class RecorderService : Service() {
             try {
                 recorder?.pause()
                 paused = true
+                if (clipMode == CLIP_30_SECONDS) {
+                    autoStopAtElapsed = (autoStopAtElapsed - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+                    autoStopRunnable?.let { mainHandler.removeCallbacks(it) }
+                    autoStopRunnable = null
+                }
                 updateNotification("Gravação pausada")
             } catch (_: Exception) { }
         }
@@ -264,12 +276,23 @@ class RecorderService : Service() {
             try {
                 recorder?.resume()
                 paused = false
+                if (clipMode == CLIP_30_SECONDS) scheduleThirtySecondStop(autoStopAtElapsed)
                 updateNotification("Gravação em andamento")
             } catch (_: Exception) { }
         }
     }
 
-    private fun stopRecording() {
+    private fun scheduleThirtySecondStop(remainingMs: Long = 30_000L) {
+        autoStopRunnable?.let { mainHandler.removeCallbacks(it) }
+        autoStopAtElapsed = SystemClock.elapsedRealtime() + remainingMs
+        val task = Runnable { if (recorder != null && !paused) stopRecording(autoClip = true) }
+        autoStopRunnable = task
+        mainHandler.postDelayed(task, remainingMs)
+    }
+
+    private fun stopRecording(autoClip: Boolean = false) {
+        autoStopRunnable?.let { mainHandler.removeCallbacks(it) }
+        autoStopRunnable = null
         try { internalAudioCapture?.stop() } catch (_: Exception) { }
         internalAudioCapture = null
         try { recorder?.stop() } catch (_: Exception) { }
@@ -289,27 +312,33 @@ class RecorderService : Service() {
         }
         thermalListener = null
         removeFloatingControls()
-        outputFile?.let { publishToGallery(it) }
+        val saved = outputFile?.let { publishToGallery(it) } ?: false
+        if (autoClip) {
+            mainHandler.post {
+                Toast.makeText(this, if (saved) "✓ Clip de 30 segundos salvo na galeria!" else "Não foi possível salvar o clip na galeria.", Toast.LENGTH_LONG).show()
+            }
+        }
         getSharedPreferences("recording", MODE_PRIVATE).edit()
             .putBoolean("recording_was_active", false).apply()
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
 
-    private fun publishToGallery(file: File) {
-        if (!file.exists() || file.length() == 0L) return
+    private fun publishToGallery(file: File): Boolean {
+        if (!file.exists() || file.length() == 0L) return false
         try {
             val values = ContentValues().apply {
                 put(MediaStore.Video.Media.DISPLAY_NAME, file.name)
                 put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
                 if (Build.VERSION.SDK_INT >= 29) put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/Cold-clipador")
             }
-            val uri = contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values) ?: return
+            val uri = contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values) ?: return false
             val stream = contentResolver.openOutputStream(uri) ?: throw IllegalStateException("Não foi possível abrir destino da galeria")
             stream.use { output -> FileInputStream(file).use { input -> input.copyTo(output) } }
             file.delete()
             updateNotification("Vídeo salvo na galeria")
-        } catch (_: Exception) { }
+            return true
+        } catch (_: Exception) { return false }
     }
 
     private fun notification(message: String): Notification {
@@ -348,8 +377,11 @@ class RecorderService : Service() {
         const val EXTRA_BITRATE = "bitrate"
         const val EXTRA_LOW_POWER = "low_power"
         const val EXTRA_AUDIO = "audio"
+        const val EXTRA_CLIP_MODE = "clip_mode"
         const val EXTRA_TEMP_WARNING = "temp_warning"
         const val EXTRA_RECOVERY = "recovery_enabled"
+        const val CLIP_30_SECONDS = "30_seconds"
+        const val CLIP_MANUAL = "manual"
         const val AUDIO_MIC = "microphone"
         const val AUDIO_NONE = "none"
         const val AUDIO_INTERNAL = "internal"
