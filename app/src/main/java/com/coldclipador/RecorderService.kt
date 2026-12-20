@@ -135,8 +135,9 @@ class RecorderService : Service() {
             val bubble = Button(this).apply {
                 text = "● REC"
                 setOnClickListener {
-                    val controls = overlayControls
-                    controls?.visibility = if (controls.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+                    overlayControls?.let { controls ->
+                        controls.visibility = if (controls.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+                    }
                 }
             }
             val controls = LinearLayout(this).apply {
