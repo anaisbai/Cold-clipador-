@@ -41,6 +41,7 @@ class RecorderService : Service() {
     private var display: VirtualDisplay? = null
     private var outputFile: File? = null
     private var paused = false
+    private var isRecordingStarted = false
     private var clipMode = CLIP_MANUAL
     private var autoStopAtElapsed = 0L
     private var autoStopRunnable: Runnable? = null
@@ -130,17 +131,22 @@ class RecorderService : Service() {
                 "ColdClipador", width, height, metrics.densityDpi,
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, surface, null, null
             )
-            recorder?.start()
-            recordingStartedAt = SystemClock.elapsedRealtime()
+            paused = false
+            isRecordingStarted = false
             pausedDuration = 0L
             pauseStartedAt = 0L
-            if (audioMode == AUDIO_INTERNAL) {
-                internalAudioFile = File(outputDir, "coldclip_audio_${System.currentTimeMillis()}.m4a")
-                internalAudioCapture = InternalAudioCapture(projection!!, internalAudioFile!!).also { it.start() }
+            if (clipMode == CLIP_30_SECONDS) {
+                recorder?.start()
+                isRecordingStarted = true
+                recordingStartedAt = SystemClock.elapsedRealtime()
+                if (audioMode == AUDIO_INTERNAL) {
+                    internalAudioFile = File(outputDir, "coldclip_audio_${System.currentTimeMillis()}.m4a")
+                    internalAudioCapture = InternalAudioCapture(projection!!, internalAudioFile!!).also { it.start() }
+                }
             }
             showFloatingControls()
             if (showThermalWarnings) monitorThermalState()
-            updateNotification(if (clipMode == CLIP_30_SECONDS) "Clip de 30 segundos em andamento" else "Gravando • ${effectiveHeight}p • ${effectiveFps} FPS")
+            updateNotification(if (clipMode == CLIP_30_SECONDS) "Captura de 30 segundos em andamento" else "Pronto • toque em REC para começar")
             if (clipMode == CLIP_30_SECONDS) scheduleThirtySecondStop()
         } catch (_: Exception) {
             stopRecording()
@@ -168,8 +174,12 @@ class RecorderService : Service() {
                 }
                 contentDescription = "Controles de gravação"
                 setOnClickListener {
-                    overlayControls?.let { controls ->
-                        controls.visibility = if (controls.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+                    if (clipMode == CLIP_MANUAL && !isRecordingStarted) {
+                        startManualRecording()
+                    } else {
+                        overlayControls?.let { controls ->
+                            controls.visibility = if (controls.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+                        }
                     }
                 }
             }
@@ -249,7 +259,7 @@ class RecorderService : Service() {
             overlayRoot = root
             overlayControls = controls
             overlayTimer = timer
-            startOverlayTimer()
+            if (isRecordingStarted) startOverlayTimer()
         } catch (_: Exception) {
             removeFloatingControls()
         }
@@ -304,7 +314,7 @@ class RecorderService : Service() {
     }
 
     private fun pauseRecording() {
-        if (Build.VERSION.SDK_INT >= 24 && recorder != null && !paused && clipMode == CLIP_MANUAL) {
+        if (Build.VERSION.SDK_INT >= 24 && recorder != null && isRecordingStarted && !paused && clipMode == CLIP_MANUAL) {
             try {
                 recorder?.pause()
                 paused = true
@@ -319,7 +329,7 @@ class RecorderService : Service() {
     }
 
     private fun resumeRecording() {
-        if (Build.VERSION.SDK_INT >= 24 && recorder != null && paused && clipMode == CLIP_MANUAL) {
+        if (Build.VERSION.SDK_INT >= 24 && recorder != null && isRecordingStarted && paused && clipMode == CLIP_MANUAL) {
             try {
                 recorder?.resume()
                 pausedDuration += (SystemClock.elapsedRealtime() - pauseStartedAt).coerceAtLeast(0L)
@@ -331,6 +341,29 @@ class RecorderService : Service() {
             } catch (_: Exception) {
                 Toast.makeText(this, "Não foi possível continuar a gravação.", Toast.LENGTH_LONG).show()
             }
+        }
+    }
+
+    private fun startManualRecording() {
+        if (clipMode != CLIP_MANUAL || isRecordingStarted || recorder == null) return
+        try {
+            recorder?.start()
+            isRecordingStarted = true
+            paused = false
+            recordingStartedAt = SystemClock.elapsedRealtime()
+            pausedDuration = 0L
+            pauseStartedAt = 0L
+            val audioMode = getSharedPreferences("recording", MODE_PRIVATE).getString("audio_mode", AUDIO_MIC) ?: AUDIO_MIC
+            if (audioMode == AUDIO_INTERNAL && projection != null) {
+                internalAudioFile = File(outputFile?.parentFile ?: filesDir, "coldclip_audio_${System.currentTimeMillis()}.m4a")
+                internalAudioCapture = InternalAudioCapture(projection!!, internalAudioFile!!).also { it.start() }
+            }
+            startOverlayTimer()
+            updateNotification("Gravando • toque nos controles para pausar ou salvar")
+            Toast.makeText(this, "Gravação iniciada", Toast.LENGTH_SHORT).show()
+        } catch (_: Exception) {
+            Toast.makeText(this, "Não foi possível iniciar a gravação.", Toast.LENGTH_LONG).show()
+            stopRecording()
         }
     }
 
@@ -349,10 +382,10 @@ class RecorderService : Service() {
         timerRunnable = null
         try { internalAudioCapture?.stop() } catch (_: Exception) { }
         internalAudioCapture = null
-        try { recorder?.stop() } catch (_: Exception) { }
+        if (isRecordingStarted) try { recorder?.stop() } catch (_: Exception) { }
         try { recorder?.reset(); recorder?.release() } catch (_: Exception) { }
         recorder = null
-        internalAudioFile?.let { audio ->
+        if (isRecordingStarted) internalAudioFile?.let { audio ->
             try { outputFile?.let { video -> Mp4AudioMuxer.merge(video, audio) } } catch (_: Exception) { }
         }
         internalAudioFile = null
@@ -366,7 +399,7 @@ class RecorderService : Service() {
         }
         thermalListener = null
         removeFloatingControls()
-        val saved = outputFile?.let { publishToGallery(it) } ?: false
+        val saved = if (isRecordingStarted) outputFile?.let { publishToGallery(it) } ?: false else false
         if (autoClip) {
             mainHandler.post {
                 Toast.makeText(this, if (saved) "✓ Clip de 30 segundos salvo na galeria!" else "Não foi possível salvar o clip na galeria.", Toast.LENGTH_LONG).show()
