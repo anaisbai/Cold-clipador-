@@ -191,8 +191,9 @@ object Mp4AudioMuxer {
                 }
             }
             while (true) {
-                val extractorIndex = extractors.indexOfFirst { it.sampleTrackIndex >= 0 }
-                if (extractorIndex < 0) break
+                val extractorIndex = extractors.indices
+                    .filter { extractors[it].sampleTrackIndex >= 0 }
+                    .minByOrNull { extractors[it].sampleTime } ?: break
                 val extractor = extractors[extractorIndex]
                 val inputTrack = extractor.sampleTrackIndex
                 val outputTrack = trackMap[extractorIndex to inputTrack]
@@ -202,12 +203,7 @@ object Mp4AudioMuxer {
                 if (size < 0) break
                 info.set(0, size, extractor.sampleTime, extractor.sampleFlags)
                 muxer.writeSampleData(outputTrack, buffer, info)
-                if (!extractor.advance()) {
-                    // Este extractor terminou; os demais ainda podem ter amostras.
-                    for (track in 0 until extractor.trackCount) {
-                        try { extractor.unselectTrack(track) } catch (_: Exception) { }
-                    }
-                }
+                extractor.advance()
             }
             muxer.stop()
             muxer.release()
