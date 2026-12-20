@@ -47,6 +47,16 @@ object Mp4SegmentMerger {
                 val extractor = MediaExtractor()
                 extractors.add(extractor)
                 extractor.setDataSource(file.absolutePath)
+                var declaredSegmentDurationUs = 0L
+                for (trackIndex in 0 until extractor.trackCount) {
+                    val format = extractor.getTrackFormat(trackIndex)
+                    if (format.containsKey(MediaFormat.KEY_DURATION)) {
+                        declaredSegmentDurationUs = maxOf(
+                            declaredSegmentDurationUs,
+                            runCatching { format.getLong(MediaFormat.KEY_DURATION) }.getOrDefault(0L)
+                        )
+                    }
+                }
                 val inputByMime = mutableMapOf<String, Int>()
                 for (i in 0 until extractor.trackCount) {
                     val mime = extractor.getTrackFormat(i).getString(MediaFormat.KEY_MIME) ?: continue
@@ -72,12 +82,7 @@ object Mp4SegmentMerger {
                     }
                     extractor.unselectTrack(inputTrack)
                 }
-                val declaredDuration = trackFormats.mapNotNull { format ->
-                    if (format.containsKey(MediaFormat.KEY_DURATION)) runCatching {
-                        format.getLong(MediaFormat.KEY_DURATION)
-                    }.getOrNull() else null
-                }.maxOrNull() ?: 0L
-                timelineOffsetUs += maxOf(segmentDurationUs, declaredDuration)
+                timelineOffsetUs += maxOf(segmentDurationUs, declaredSegmentDurationUs)
             }
 
             muxer.stop()
