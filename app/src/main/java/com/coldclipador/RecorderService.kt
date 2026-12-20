@@ -20,6 +20,13 @@ import android.provider.MediaStore
 import android.util.DisplayMetrics
 import android.view.Surface
 import android.view.WindowManager
+import android.graphics.Color
+import android.graphics.PixelFormat
+import android.view.Gravity
+import android.view.View
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.TextView
 import java.io.File
 import java.io.FileInputStream
 
@@ -32,6 +39,8 @@ class RecorderService : Service() {
     private var thermalListener: PowerManager.OnThermalStatusChangedListener? = null
     private var projectionCallback: MediaProjection.Callback? = null
     private val mainHandler = Handler(Looper.getMainLooper())
+    private var overlayRoot: LinearLayout? = null
+    private var overlayControls: LinearLayout? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -105,11 +114,80 @@ class RecorderService : Service() {
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, surface, null, null
             )
             recorder?.start()
+            showFloatingControls()
             if (showThermalWarnings) monitorThermalState()
             updateNotification("Gravando • ${effectiveHeight}p • ${effectiveFps} FPS")
         } catch (_: Exception) {
             stopRecording()
         }
+    }
+
+
+    private fun showFloatingControls() {
+        if (Build.VERSION.SDK_INT < 23 || !android.provider.Settings.canDrawOverlays(this)) return
+        try {
+            val wm = getSystemService(WINDOW_SERVICE) as WindowManager
+            val root = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(8, 8, 8, 8)
+                setBackgroundColor(Color.argb(210, 25, 25, 25))
+            }
+            val bubble = Button(this).apply {
+                text = "● REC"
+                setOnClickListener {
+                    val controls = overlayControls
+                    controls?.visibility = if (controls.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+                }
+            }
+            val controls = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                visibility = View.GONE
+            }
+            val pause = Button(this).apply {
+                text = "Pausar"
+                setOnClickListener {
+                    if (paused) {
+                        resumeRecording()
+                        text = "Pausar"
+                    } else {
+                        pauseRecording()
+                        text = "Continuar"
+                    }
+                }
+            }
+            val stop = Button(this).apply {
+                text = "Parar e salvar"
+                setOnClickListener { stopRecording() }
+            }
+            controls.addView(pause)
+            controls.addView(stop)
+            root.addView(bubble)
+            root.addView(controls)
+            val params = WindowManager.LayoutParams(
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else WindowManager.LayoutParams.TYPE_PHONE,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT
+            ).apply {
+                gravity = Gravity.TOP or Gravity.END
+                x = 16
+                y = 180
+            }
+            wm.addView(root, params)
+            overlayRoot = root
+            overlayControls = controls
+        } catch (_: Exception) {
+            removeFloatingControls()
+        }
+    }
+
+    private fun removeFloatingControls() {
+        try {
+            overlayRoot?.let { (getSystemService(WINDOW_SERVICE) as WindowManager).removeView(it) }
+        } catch (_: Exception) { }
+        overlayRoot = null
+        overlayControls = null
     }
 
     private fun monitorThermalState() {
@@ -158,6 +236,7 @@ class RecorderService : Service() {
             thermalListener?.let { try { power.removeThermalStatusListener(it) } catch (_: Exception) { } }
         }
         thermalListener = null
+        removeFloatingControls()
         outputFile?.let { publishToGallery(it) }
         getSharedPreferences("recording", MODE_PRIVATE).edit()
             .putBoolean("recording_was_active", false).apply()
