@@ -55,7 +55,7 @@ class RecorderService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            ACTION_STOP -> stopRecording()
+            ACTION_STOP, ACTION_STOP_ALL -> stopRecording()
             ACTION_PAUSE -> pauseRecording()
             ACTION_RESUME -> resumeRecording()
             ACTION_START -> {
@@ -130,7 +130,7 @@ class RecorderService : Service() {
                 internalAudioFile = File(outputDir, "coldclip_audio_${System.currentTimeMillis()}.m4a")
                 internalAudioCapture = InternalAudioCapture(projection!!, internalAudioFile!!).also { it.start() }
             }
-            showFloatingControls()
+            if (clipMode == CLIP_MANUAL) showFloatingControls()
             if (showThermalWarnings) monitorThermalState()
             updateNotification(if (clipMode == CLIP_30_SECONDS) "Clip de 30 segundos em andamento" else "Gravando • ${effectiveHeight}p • ${effectiveFps} FPS")
             if (clipMode == CLIP_30_SECONDS) scheduleThirtySecondStop()
@@ -257,28 +257,28 @@ class RecorderService : Service() {
     }
 
     private fun pauseRecording() {
-        if (Build.VERSION.SDK_INT >= 24 && recorder != null && !paused) {
+        if (Build.VERSION.SDK_INT >= 24 && recorder != null && !paused && clipMode == CLIP_MANUAL) {
             try {
                 recorder?.pause()
                 paused = true
-                if (clipMode == CLIP_30_SECONDS) {
-                    autoStopAtElapsed = (autoStopAtElapsed - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
-                    autoStopRunnable?.let { mainHandler.removeCallbacks(it) }
-                    autoStopRunnable = null
-                }
                 updateNotification("Gravação pausada")
-            } catch (_: Exception) { }
+                Toast.makeText(this, "Gravação pausada", Toast.LENGTH_SHORT).show()
+            } catch (_: Exception) {
+                Toast.makeText(this, "Não foi possível pausar a gravação neste dispositivo.", Toast.LENGTH_LONG).show()
+            }
         }
     }
 
     private fun resumeRecording() {
-        if (Build.VERSION.SDK_INT >= 24 && recorder != null && paused) {
+        if (Build.VERSION.SDK_INT >= 24 && recorder != null && paused && clipMode == CLIP_MANUAL) {
             try {
                 recorder?.resume()
                 paused = false
-                if (clipMode == CLIP_30_SECONDS) scheduleThirtySecondStop(autoStopAtElapsed)
                 updateNotification("Gravação em andamento")
-            } catch (_: Exception) { }
+                Toast.makeText(this, "Gravação continuada", Toast.LENGTH_SHORT).show()
+            } catch (_: Exception) {
+                Toast.makeText(this, "Não foi possível continuar a gravação.", Toast.LENGTH_LONG).show()
+            }
         }
     }
 
@@ -368,6 +368,7 @@ class RecorderService : Service() {
     companion object {
         const val ACTION_START = "com.coldclipador.START"
         const val ACTION_STOP = "com.coldclipador.STOP"
+        const val ACTION_STOP_ALL = "com.coldclipador.STOP_ALL"
         const val ACTION_PAUSE = "com.coldclipador.PAUSE"
         const val ACTION_RESUME = "com.coldclipador.RESUME"
         const val EXTRA_RESULT_CODE = "result_code"
