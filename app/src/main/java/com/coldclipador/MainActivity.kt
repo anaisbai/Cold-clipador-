@@ -116,13 +116,23 @@ class MainActivity : ComponentActivity() {
                             Text("Microfone", Modifier.padding(top = 12.dp))
                         }
                         Row {
+                            RadioButton(selected = audio == RecorderService.AUDIO_INTERNAL, onClick = {
+                                audio = RecorderService.AUDIO_INTERNAL
+                                prefs.edit().putString("audio", audio).apply()
+                            })
+                            Text("Áudio interno (Android 10+)", Modifier.padding(top = 12.dp))
+                        }
+                        Row {
                             RadioButton(selected = audio == RecorderService.AUDIO_NONE, onClick = {
                                 audio = RecorderService.AUDIO_NONE
                                 prefs.edit().putString("audio", audio).apply()
                             })
                             Text("Sem áudio", Modifier.padding(top = 12.dp))
                         }
-                        Text("Áudio interno e microfone + interno serão adicionados numa etapa seguinte.", style = MaterialTheme.typography.bodySmall)
+                        Text(
+                            "O áudio interno captura mídias e jogos compatíveis. Alguns aplicativos bloqueiam a captura por privacidade. Requer Android 10 ou superior.",
+                            style = MaterialTheme.typography.bodySmall
+                        )
                         HorizontalDivider()
                         Text("Otimizações")
                         SettingSwitch("Economia de bateria (limita a 720p/30 FPS)", lowPower) {
@@ -156,7 +166,7 @@ class MainActivity : ComponentActivity() {
                             requestedAudio = audio
                             requestedTempWarning = tempWarning
                             requestedRecovery = recovery
-                            if (audio == RecorderService.AUDIO_MIC && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                            if (audio != RecorderService.AUDIO_NONE && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
                                 micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                             } else {
                                 requestOverlayPermission()
@@ -166,7 +176,7 @@ class MainActivity : ComponentActivity() {
                         OutlinedButton(onClick = { sendRecorderAction(RecorderService.ACTION_RESUME) }, modifier = Modifier.fillMaxWidth()) { Text("Continuar") }
                         OutlinedButton(onClick = { sendRecorderAction(RecorderService.ACTION_STOP) }, modifier = Modifier.fillMaxWidth()) { Text("Parar e salvar na galeria") }
                         Text(
-                            "Esta versão inclui gravação, microfone, controles flutuantes e tentativa de recuperação de arquivos legíveis. O clipe automático dos últimos 30 segundos e o áudio interno ainda estão em desenvolvimento. Economia de bateria reduz a gravação para no máximo 720p/30 FPS.",
+                            "Esta versão inclui gravação de tela, microfone, áudio interno em Android 10+, controles flutuantes e recuperação de arquivos legíveis. O áudio interno depende de o aplicativo reproduzido permitir captura. Economia de bateria reduz a gravação para no máximo 720p/30 FPS.",
                             style = MaterialTheme.typography.bodySmall
                         )
                     }
