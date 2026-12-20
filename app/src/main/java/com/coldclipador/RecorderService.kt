@@ -48,7 +48,7 @@ class RecorderService : Service() {
     private var thermalListener: PowerManager.OnThermalStatusChangedListener? = null
     private var projectionCallback: MediaProjection.Callback? = null
     private val mainHandler = Handler(Looper.getMainLooper())
-    private var overlayRoot: LinearLayout? = null
+    private var overlayRoot: View? = null
     private var overlayControls: LinearLayout? = null
     private var overlayTimer: TextView? = null
     private var recordingStartedAt = 0L
@@ -150,7 +150,7 @@ class RecorderService : Service() {
             // need more time before WindowManager accepts an application overlay.
             showFloatingControls()
             if (clipMode == CLIP_30_SECONDS) {
-                listOf(350L, 900L, 1800L, 3000L).forEachIndexed { index, delay ->
+                listOf(500L, 1200L, 2500L, 5000L, 8000L).forEachIndexed { index, delay ->
                     mainHandler.postDelayed({
                         if (overlayRoot == null && projection != null && isRecordingStarted &&
                             Build.VERSION.SDK_INT >= 23 && android.provider.Settings.canDrawOverlays(this)) {
@@ -170,8 +170,98 @@ class RecorderService : Service() {
     }
 
 
+    /**
+     * O modo de 30 segundos usa uma única View circular como janela flutuante.
+     * Não inclui cronômetro nem controles de pausa/parada: cada toque salva o clipe.
+     */
+    private fun showClipFloatingBubble() {
+        if (overlayRoot != null || !isRecordingStarted || projection == null) return
+        if (Build.VERSION.SDK_INT < 23 || !android.provider.Settings.canDrawOverlays(this)) {
+            updateNotification("Permissão de sobreposição indisponível para mostrar CLIP")
+            return
+        }
+        try {
+            val wm = getSystemService(WINDOW_SERVICE) as WindowManager
+            val density = resources.displayMetrics.density
+            val bubbleSize = (60 * density).toInt()
+            val bubble = TextView(this).apply {
+                text = "CLIP"
+                textSize = 13f
+                typeface = android.graphics.Typeface.DEFAULT_BOLD
+                gravity = Gravity.CENTER
+                setTextColor(Color.WHITE)
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(Color.rgb(190, 35, 45))
+                    setStroke((2 * density).toInt(), Color.WHITE)
+                }
+                contentDescription = "Salvar os últimos 30 segundos"
+                isClickable = true
+                setOnClickListener {
+                    if (!isSavingRollingClip) saveRollingClip()
+                }
+            }
+            val params = WindowManager.LayoutParams(
+                bubbleSize,
+                bubbleSize,
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT
+            ).apply {
+                gravity = Gravity.TOP or Gravity.END
+                x = (18 * density).toInt()
+                y = (190 * density).toInt()
+            }
+            var startX = 0
+            var startY = 0
+            var touchX = 0f
+            var touchY = 0f
+            val touchSlop = (8 * density).coerceAtLeast(8f)
+            bubble.setOnTouchListener { view, event ->
+                when (event.action) {
+                    android.view.MotionEvent.ACTION_DOWN -> {
+                        startX = params.x
+                        startY = params.y
+                        touchX = event.rawX
+                        touchY = event.rawY
+                        true
+                    }
+                    android.view.MotionEvent.ACTION_MOVE -> {
+                        params.x = (startX - (event.rawX - touchX).toInt()).coerceAtLeast(0)
+                        params.y = (startY + (event.rawY - touchY).toInt()).coerceAtLeast(0)
+                        try { wm.updateViewLayout(view, params) } catch (_: Exception) { }
+                        true
+                    }
+                    android.view.MotionEvent.ACTION_UP -> {
+                        if (kotlin.math.abs(event.rawX - touchX) < touchSlop &&
+                            kotlin.math.abs(event.rawY - touchY) < touchSlop) {
+                            view.performClick()
+                        }
+                        true
+                    }
+                    else -> true
+                }
+            }
+            wm.addView(bubble, params)
+            overlayRoot = bubble
+            overlayControls = null
+            overlayTimer = null
+        } catch (error: Exception) {
+            overlayRoot = null
+            val detail = error.message ?: error.javaClass.simpleName
+            Toast.makeText(this, "Falha ao criar a bolinha CLIP: $detail", Toast.LENGTH_LONG).show()
+            updateNotification("Não foi possível criar a bolinha CLIP: $detail")
+        }
+    }
+
     private fun showFloatingControls() {
         if (overlayRoot != null) return
+        if (clipMode == CLIP_30_SECONDS) {
+            showClipFloatingBubble()
+            return
+        }
         if (Build.VERSION.SDK_INT < 23 || !android.provider.Settings.canDrawOverlays(this)) {
             if (clipMode == CLIP_30_SECONDS) {
                 Toast.makeText(this, "Ative a permissão 'Sobrepor a outros apps' para mostrar a bolinha CLIP.", Toast.LENGTH_LONG).show()
