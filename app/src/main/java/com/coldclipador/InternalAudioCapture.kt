@@ -1,0 +1,214 @@
+package com.coldclipador
+
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.MediaCodec
+import android.media.MediaCodecInfo
+import android.media.MediaFormat
+import android.media.MediaMuxer
+import android.media.projection.MediaProjection
+import android.media.projection.AudioPlaybackCaptureConfiguration
+import android.os.Build
+import java.io.File
+import java.nio.ByteBuffer
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * Captura o áudio reproduzido pelo próprio aparelho (Android 10/API 29+)
+ * e o codifica em AAC para posterior mux com o vídeo.
+ */
+class InternalAudioCapture(
+    private val projection: MediaProjection,
+    private val output: File
+) {
+    private val running = AtomicBoolean(false)
+    @Volatile private var recorder: AudioRecord? = null
+    @Volatile private var encoder: MediaCodec? = null
+    private var worker: Thread? = null
+    @Volatile private var failure: Exception? = null
+
+    fun start() {
+        check(Build.VERSION.SDK_INT >= 29) { "Áudio interno requer Android 10 ou superior." }
+        val sampleRate = 44100
+        val channelMask = AudioFormat.CHANNEL_IN_STEREO
+        val minBuffer = AudioRecord.getMinBufferSize(
+            sampleRate, channelMask, AudioFormat.ENCODING_PCM_16BIT
+        )
+        require(minBuffer > 0) { "Formato de captura de áudio não suportado." }
+
+        val playbackConfig = AudioPlaybackCaptureConfiguration.Builder(projection)
+            .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
+            .addMatchingUsage(AudioAttributes.USAGE_GAME)
+            .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
+            .build()
+        val format = AudioFormat.Builder()
+            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+            .setSampleRate(sampleRate)
+            .setChannelMask(channelMask)
+            .build()
+        val audioRecord = AudioRecord.Builder()
+            .setAudioFormat(format)
+            .setBufferSizeInBytes(maxOf(minBuffer * 2, sampleRate / 2))
+            .setAudioPlaybackCaptureConfig(playbackConfig)
+            .build()
+        check(audioRecord.state == AudioRecord.STATE_INITIALIZED) {
+            "Não foi possível inicializar a captura de áudio interno."
+        }
+
+        val codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
+        val codecFormat = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, sampleRate, 2)
+        codecFormat.setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
+        codecFormat.setInteger(MediaFormat.KEY_BIT_RATE, 128000)
+        codecFormat.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, minBuffer)
+        codec.configure(codecFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+
+        recorder = audioRecord
+        encoder = codec
+        output.parentFile?.mkdirs()
+        running.set(true)
+        audioRecord.startRecording()
+        codec.start()
+        worker = Thread({ encodeLoop(audioRecord, codec, sampleRate) }, "ColdClip-InternalAudio").apply {
+            start()
+        }
+    }
+
+    private fun encodeLoop(audio: AudioRecord, codec: MediaCodec, sampleRate: Int) {
+        val info = MediaCodec.BufferInfo()
+        val pcm = ByteArray(8192)
+        var muxer: MediaMuxer? = null
+        var audioTrack = -1
+        var muxerStarted = false
+        var inputEnded = false
+        var firstSampleNs = System.nanoTime()
+        try {
+            muxer = MediaMuxer(output.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            while (running.get() || !inputEnded) {
+                if (running.get()) {
+                    val read = audio.read(pcm, 0, pcm.size)
+                    if (read > 0) {
+                        var inputIndex = codec.dequeueInputBuffer(10000)
+                        if (inputIndex >= 0) {
+                            val input = codec.getInputBuffer(inputIndex)!!
+                            input.clear()
+                            input.put(pcm, 0, read)
+                            val elapsedUs = ((System.nanoTime() - firstSampleNs) / 1000L).coerceAtLeast(0L)
+                            codec.queueInputBuffer(inputIndex, 0, read, elapsedUs, 0)
+                        }
+                    }
+                } else if (!inputEnded) {
+                    val inputIndex = codec.dequeueInputBuffer(10000)
+                    if (inputIndex >= 0) {
+                        codec.queueInputBuffer(inputIndex, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                        inputEnded = true
+                    }
+                }
+
+                var outputIndex = codec.dequeueOutputBuffer(info, 10000)
+                while (outputIndex >= 0) {
+                    val encoded = codec.getOutputBuffer(outputIndex)
+                    if (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0) info.size = 0
+                    if (info.size > 0 && encoded != null) {
+                        if (!muxerStarted) {
+                            audioTrack = muxer.addTrack(codec.outputFormat)
+                            muxer.start()
+                            muxerStarted = true
+                        }
+                        encoded.position(info.offset)
+                        encoded.limit(info.offset + info.size)
+                        muxer.writeSampleData(audioTrack, encoded, info)
+                    }
+                    val eos = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
+                    codec.releaseOutputBuffer(outputIndex, false)
+                    if (eos) break
+                    outputIndex = codec.dequeueOutputBuffer(info, 0)
+                }
+                if (inputEnded && outputIndex == MediaCodec.INFO_TRY_AGAIN_LATER) break
+            }
+        } catch (e: Exception) {
+            failure = e
+        } finally {
+            try { if (muxerStarted) muxer?.stop() } catch (_: Exception) { }
+            try { muxer?.release() } catch (_: Exception) { }
+        }
+    }
+
+    fun stop() {
+        if (!running.getAndSet(false)) return
+        try { recorder?.stop() } catch (_: Exception) { }
+        try { worker?.join(3000) } catch (_: InterruptedException) { Thread.currentThread().interrupt() }
+        try { encoder?.stop() } catch (_: Exception) { }
+        try { encoder?.release() } catch (_: Exception) { }
+        try { recorder?.release() } catch (_: Exception) { }
+        encoder = null
+        recorder = null
+        worker = null
+        failure?.let { throw it }
+    }
+}
+
+object Mp4AudioMuxer {
+    fun merge(video: File, audio: File) {
+        if (!audio.exists() || audio.length() == 0L) return
+        val temp = File(video.parentFile, video.nameWithoutExtension + "_mux.mp4")
+        val videoExtractor = android.media.MediaExtractor()
+        val audioExtractor = android.media.MediaExtractor()
+        var muxer: MediaMuxer? = null
+        try {
+            videoExtractor.setDataSource(video.absolutePath)
+            audioExtractor.setDataSource(audio.absolutePath)
+            muxer = MediaMuxer(temp.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            val trackMap = mutableListOf<Pair<android.media.MediaExtractor, Int>>()
+            for (i in 0 until videoExtractor.trackCount) {
+                val f = videoExtractor.getTrackFormat(i)
+                val out = muxer.addTrack(f)
+                trackMap.add(videoExtractor to out)
+            }
+            for (i in 0 until audioExtractor.trackCount) {
+                val f = audioExtractor.getTrackFormat(i)
+                if (f.getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true) {
+                    val out = muxer.addTrack(f)
+                    trackMap.add(audioExtractor to out)
+                }
+            }
+            muxer.start()
+            val buffer = ByteBuffer.allocate(1024 * 1024)
+            val info = MediaCodec.BufferInfo()
+            for ((extractor, outputTrack) in trackMap) {
+                val inputTrack = if (extractor === videoExtractor) {
+                    (0 until videoExtractor.trackCount).firstOrNull {
+                        videoExtractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true
+                    } ?: continue
+                } else {
+                    (0 until audioExtractor.trackCount).firstOrNull {
+                        audioExtractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true
+                    } ?: continue
+                }
+                extractor.selectTrack(inputTrack)
+                while (true) {
+                    buffer.clear()
+                    val size = extractor.readSampleData(buffer, 0)
+                    if (size < 0) break
+                    info.set(0, size, extractor.sampleTime, extractor.sampleFlags)
+                    muxer.writeSampleData(outputTrack, buffer, info)
+                    extractor.advance()
+                }
+                extractor.unselectTrack(inputTrack)
+            }
+            muxer.stop()
+            muxer.release()
+            muxer = null
+            if (!temp.renameTo(video)) {
+                video.delete()
+                check(temp.renameTo(video)) { "Não foi possível finalizar o vídeo com áudio." }
+            }
+        } finally {
+            try { muxer?.release() } catch (_: Exception) { }
+            videoExtractor.release()
+            audioExtractor.release()
+            audio.delete()
+            if (temp.exists()) temp.delete()
+        }
+    }
+}
