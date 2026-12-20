@@ -61,7 +61,9 @@ object Mp4ClipTrimmer {
             val buffer = ByteBuffer.allocate(2 * 1024 * 1024)
             val info = MediaCodec.BufferInfo()
             for ((inputTrack, outputTrack) in trackMap) {
-                extractor.unselectAllTracks()
+                for (trackIndex in 0 until extractor.trackCount) {
+                    try { extractor.unselectTrack(trackIndex) } catch (_: Exception) { }
+                }
                 extractor.selectTrack(inputTrack)
                 extractor.seekTo(clipStartUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
                 while (true) {
