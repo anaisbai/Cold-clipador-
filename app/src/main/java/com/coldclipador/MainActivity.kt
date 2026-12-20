@@ -57,7 +57,7 @@ class MainActivity : ComponentActivity() {
                 putExtra(RecorderService.EXTRA_RECOVERY, requestedRecovery)
             }
             startForegroundService(serviceIntent)
-            Toast.makeText(this, "Gravação iniciada", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, if (requestedClipMode == RecorderService.CLIP_MANUAL) "Captura preparada. Toque em REC para gravar." else "Captura iniciada.", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -125,7 +125,7 @@ class MainActivity : ComponentActivity() {
                             })
                             Text("Clipar manual (sem limite)", Modifier.padding(top = 12.dp))
                         }
-                        Text(if (clipMode == RecorderService.CLIP_30_SECONDS) "O vídeo será encerrado e salvo automaticamente após 30 segundos." else "A gravação continua até você pausar ou tocar em Parar e salvar na galeria.", style = MaterialTheme.typography.bodySmall)
+                        Text(if (clipMode == RecorderService.CLIP_30_SECONDS) "O vídeo será encerrado e salvo automaticamente após 30 segundos." else "A captura fica preparada. Toque na bolinha REC para começar; depois você pode pausar ou salvar.", style = MaterialTheme.typography.bodySmall)
                         Text("Áudio")
                         Row {
                             RadioButton(selected = audio == RecorderService.AUDIO_MIC, onClick = {
