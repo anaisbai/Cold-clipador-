@@ -3,9 +3,13 @@ package com.coldclipador
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.media.MediaCodecList
+import android.media.MediaFormat
 import android.media.projection.MediaProjectionManager
 import android.os.BatteryManager
+import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -19,15 +23,26 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 
 class MainActivity : ComponentActivity() {
+    private var requestedHeight = 720
+    private var requestedFps = 60
+    private var requestedBitrate = 6
+    private var requestedLowPower = true
+    private var requestedAudio = RecorderService.AUDIO_MIC
+
     private val captureLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode == Activity.RESULT_OK && result.data != null) {
             val serviceIntent = Intent(this, RecorderService::class.java).apply {
                 action = RecorderService.ACTION_START
                 putExtra(RecorderService.EXTRA_RESULT_CODE, result.resultCode)
                 putExtra(RecorderService.EXTRA_RESULT_DATA, result.data)
+                putExtra(RecorderService.EXTRA_HEIGHT, requestedHeight)
+                putExtra(RecorderService.EXTRA_FPS, requestedFps)
+                putExtra(RecorderService.EXTRA_BITRATE, requestedBitrate)
+                putExtra(RecorderService.EXTRA_LOW_POWER, requestedLowPower)
+                putExtra(RecorderService.EXTRA_AUDIO, requestedAudio)
             }
             startForegroundService(serviceIntent)
-            Toast.makeText(this, "Permissão concedida. Preparando gravação.", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Gravação iniciada", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -36,58 +51,124 @@ class MainActivity : ComponentActivity() {
         val prefs = getSharedPreferences("settings", Context.MODE_PRIVATE)
         setContent {
             var resolution by remember { mutableStateOf(prefs.getString("resolution", "720p") ?: "720p") }
-            var fps by remember { mutableStateOf(prefs.getInt("fps", 60)) }
-            var bitrate by remember { mutableStateOf(prefs.getInt("bitrate", 6)) }
+            var fps by remember { mutableIntStateOf(prefs.getInt("fps", 60)) }
+            var bitrate by remember { mutableIntStateOf(prefs.getInt("bitrate", 6)) }
             var lowPower by remember { mutableStateOf(prefs.getBoolean("low_power", true)) }
             var tempWarning by remember { mutableStateOf(prefs.getBoolean("temp_warning", true)) }
             var recovery by remember { mutableStateOf(prefs.getBoolean("recovery", true)) }
-            var audio by remember { mutableStateOf("Microfone") }
+            var audio by remember { mutableStateOf(prefs.getString("audio", RecorderService.AUDIO_MIC) ?: RecorderService.AUDIO_MIC) }
             var performance by remember { mutableStateOf("Ainda não testado") }
+
             MaterialTheme {
                 Surface(Modifier.fillMaxSize()) {
                     Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                         Text("COLD-CLIPADOR", style = MaterialTheme.typography.headlineMedium)
-                        Text("Gravador de tela • versão inicial")
+                        Text("Gravador de tela • desenvolvimento")
                         Text("Resolução")
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             listOf("480p", "720p", "1080p").forEach { option ->
-                                FilterChip(selected = resolution == option, onClick = { resolution = option; prefs.edit().putString("resolution", option).apply() }, label = { Text(option) })
+                                FilterChip(
+                                    selected = resolution == option,
+                                    onClick = { resolution = option; prefs.edit().putString("resolution", option).apply() },
+                                    label = { Text(option) }
+                                )
                             }
                         }
-                        Text("Taxa de quadros: $fps FPS")
-                        Slider(value = fps.toFloat(), onValueChange = { fps = if (it < 45) 30 else 60; prefs.edit().putInt("fps", fps).apply() }, valueRange = 30f..60f, steps = 0)
+                        Text("Taxa de quadros")
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(30, 60).forEach { value ->
+                                FilterChip(selected = fps == value, onClick = { fps = value; prefs.edit().putInt("fps", value).apply() }, label = { Text("$value FPS") })
+                            }
+                        }
                         Text("Bitrate: $bitrate Mbps")
                         Slider(value = bitrate.toFloat(), onValueChange = { bitrate = it.toInt().coerceIn(4, 8); prefs.edit().putInt("bitrate", bitrate).apply() }, valueRange = 4f..8f, steps = 3)
                         Text("Áudio")
-                        listOf("Microfone", "Áudio interno", "Microfone + interno", "Sem áudio").forEach { option ->
-                            Row { RadioButton(selected = audio == option, onClick = { audio = option }); Text(option, Modifier.padding(top = 12.dp)) }
+                        Row {
+                            RadioButton(selected = audio == RecorderService.AUDIO_MIC, onClick = {
+                                audio = RecorderService.AUDIO_MIC
+                                prefs.edit().putString("audio", audio).apply()
+                            })
+                            Text("Microfone", Modifier.padding(top = 12.dp))
                         }
+                        Row {
+                            RadioButton(selected = audio == RecorderService.AUDIO_NONE, onClick = {
+                                audio = RecorderService.AUDIO_NONE
+                                prefs.edit().putString("audio", audio).apply()
+                            })
+                            Text("Sem áudio", Modifier.padding(top = 12.dp))
+                        }
+                        Text("Áudio interno e microfone + interno serão adicionados numa etapa seguinte.", style = MaterialTheme.typography.bodySmall)
                         HorizontalDivider()
                         Text("Otimizações")
-                        SettingSwitch("Economia de bateria", lowPower) { lowPower = it; prefs.edit().putBoolean("low_power", it).apply() }
-                        SettingSwitch("Aviso de temperatura", tempWarning) { tempWarning = it; prefs.edit().putBoolean("temp_warning", it).apply() }
-                        SettingSwitch("Recuperação após interrupção", recovery) { recovery = it; prefs.edit().putBoolean("recovery", it).apply() }
+                        SettingSwitch("Economia de bateria (limita a 720p/30 FPS)", lowPower) {
+                            lowPower = it
+                            prefs.edit().putBoolean("low_power", it).apply()
+                        }
+                        SettingSwitch("Aviso de temperatura alta", tempWarning) {
+                            tempWarning = it
+                            prefs.edit().putBoolean("temp_warning", it).apply()
+                        }
+                        SettingSwitch("Recuperação após interrupção (registro)", recovery) {
+                            recovery = it
+                            prefs.edit().putBoolean("recovery", it).apply()
+                        }
                         Button(onClick = {
                             val bm = getSystemService(BATTERY_SERVICE) as BatteryManager
                             val level = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
-                            @Suppress("DEPRECATION")
-                            val refresh = windowManager.defaultDisplay.refreshRate
-                            performance = "Bateria: $level% • Tela: ${refresh.toInt()} Hz. Teste preliminar; não mede FPS real de gravação."
-                            Toast.makeText(this@MainActivity, "Teste preliminar concluído", Toast.LENGTH_SHORT).show()
-                        }, modifier = Modifier.fillMaxWidth()) { Text("Testar desempenho") }
+                            val power = getSystemService(POWER_SERVICE) as PowerManager
+                            val saver = power.isPowerSaveMode
+                            val codec = findAvcEncoder(resolutionHeight(resolution), fps)
+                            performance = "Bateria: $level% • Economia do Android: ${if (saver) "ligada" else "desligada"} • $codec"
+                            Toast.makeText(this@MainActivity, "Verificação de compatibilidade concluída", Toast.LENGTH_SHORT).show()
+                        }, modifier = Modifier.fillMaxWidth()) { Text("Testar compatibilidade") }
                         Text(performance, style = MaterialTheme.typography.bodySmall)
                         HorizontalDivider()
                         Button(onClick = {
+                            requestedHeight = resolutionHeight(resolution)
+                            requestedFps = fps
+                            requestedBitrate = bitrate
+                            requestedLowPower = lowPower
+                            requestedAudio = audio
                             val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
                             captureLauncher.launch(manager.createScreenCaptureIntent())
-                        }, modifier = Modifier.fillMaxWidth()) { Text("Iniciar gravação de tela") }
-                        OutlinedButton(onClick = {
-                            startService(Intent(this@MainActivity, RecorderService::class.java).setAction(RecorderService.ACTION_STOP))
-                        }, modifier = Modifier.fillMaxWidth()) { Text("Parar gravação") }
-                        Text("O clipe dos últimos 30 segundos, bolha flutuante e captura de áudio ainda precisam ser implementados e testados. A versão inicial não promete 1080p/60 FPS estáveis no Moto G20.", style = MaterialTheme.typography.bodySmall)
+                        }, modifier = Modifier.fillMaxWidth()) { Text("Iniciar gravação") }
+                        OutlinedButton(onClick = { sendRecorderAction(RecorderService.ACTION_PAUSE) }, modifier = Modifier.fillMaxWidth()) { Text("Pausar") }
+                        OutlinedButton(onClick = { sendRecorderAction(RecorderService.ACTION_RESUME) }, modifier = Modifier.fillMaxWidth()) { Text("Continuar") }
+                        OutlinedButton(onClick = { sendRecorderAction(RecorderService.ACTION_STOP) }, modifier = Modifier.fillMaxWidth()) { Text("Parar e salvar na galeria") }
+                        Text(
+                            "Esta versão já aplica resolução, FPS, bitrate e microfone. O modo de clipe de 30 segundos, bolha flutuante, áudio interno e recuperação real ainda estão em desenvolvimento. Economia de bateria reduz a gravação para no máximo 720p/30 FPS.",
+                            style = MaterialTheme.typography.bodySmall
+                        )
                     }
                 }
             }
+        }
+    }
+
+    private fun sendRecorderAction(action: String) {
+        startService(Intent(this, RecorderService::class.java).setAction(action))
+    }
+
+    private fun resolutionHeight(value: String): Int = when (value) {
+        "480p" -> 480
+        "1080p" -> 1080
+        else -> 720
+    }
+
+    private fun findAvcEncoder(height: Int, fps: Int): String {
+        return try {
+            val list = MediaCodecList(MediaCodecList.REGULAR_CODECS)
+            val supported = list.codecInfos.firstOrNull { info ->
+                info.isEncoder && info.supportedTypes.any { it.equals(MediaFormat.MIMETYPE_VIDEO_AVC, true) } &&
+                    try {
+                        val caps = info.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC).videoCapabilities
+                        caps.areSizeAndRateSupported((height * 9 / 16).coerceAtLeast(2), height, fps.toDouble())
+                    } catch (_: Exception) { false }
+            }
+            if (supported == null) "Codec H.264 não confirmado para esta configuração"
+            else "H.264 disponível para a resolução e FPS selecionados"
+        } catch (_: Exception) {
+            "Não foi possível consultar o codec H.264"
         }
     }
 }
