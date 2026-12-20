@@ -32,7 +32,7 @@ class MainActivity : ComponentActivity() {
     private var requestedHeight = 720
     private var requestedFps = 60
     private var requestedBitrate = 6
-    private var requestedLowPower = true
+    private var requestedLowPower = false
     private var requestedAudio = RecorderService.AUDIO_MIC
     private var requestedTempWarning = true
     private var requestedRecovery = true
@@ -75,7 +75,7 @@ class MainActivity : ComponentActivity() {
             var resolution by remember { mutableStateOf(prefs.getString("resolution", "720p") ?: "720p") }
             var fps by remember { mutableIntStateOf(prefs.getInt("fps", 60)) }
             var bitrate by remember { mutableIntStateOf(prefs.getInt("bitrate", 6)) }
-            var lowPower by remember { mutableStateOf(prefs.getBoolean("low_power", true)) }
+            var lowPower by remember { mutableStateOf(prefs.getBoolean("low_power", false)) }
             var tempWarning by remember { mutableStateOf(prefs.getBoolean("temp_warning", true)) }
             var recovery by remember { mutableStateOf(prefs.getBoolean("recovery", true)) }
             var audio by remember { mutableStateOf(prefs.getString("audio", RecorderService.AUDIO_MIC) ?: RecorderService.AUDIO_MIC) }
@@ -229,12 +229,18 @@ class MainActivity : ComponentActivity() {
 
     private fun findAvcEncoder(height: Int, fps: Int): String {
         return try {
+            val metrics = android.util.DisplayMetrics()
+            @Suppress("DEPRECATION")
+            (getSystemService(WINDOW_SERVICE) as android.view.WindowManager).defaultDisplay.getRealMetrics(metrics)
+            val scale = height.toFloat() / metrics.heightPixels.toFloat()
+            val width = ((metrics.widthPixels * scale).toInt() / 2) * 2
+            val evenHeight = (height / 2) * 2
             val list = MediaCodecList(MediaCodecList.REGULAR_CODECS)
             val supported = list.codecInfos.firstOrNull { info ->
                 info.isEncoder && info.supportedTypes.any { it.equals(MediaFormat.MIMETYPE_VIDEO_AVC, true) } &&
                     try {
                         val caps = info.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC).videoCapabilities
-                        caps.areSizeAndRateSupported((height * 9 / 16).coerceAtLeast(2), height, fps.toDouble())
+                        caps.areSizeAndRateSupported(width.coerceAtLeast(2), evenHeight.coerceAtLeast(2), fps.toDouble())
                     } catch (_: Exception) { false }
             }
             if (supported == null) "Codec H.264 não confirmado para esta configuração"
