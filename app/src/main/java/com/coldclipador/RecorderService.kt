@@ -30,6 +30,7 @@ import android.view.View
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.content.pm.PackageManager
 import java.io.File
 import java.io.FileInputStream
 
@@ -100,6 +101,12 @@ class RecorderService : Service() {
             selectedAudioMode = audioMode
             clipMode = config.getStringExtra(EXTRA_CLIP_MODE) ?: CLIP_MANUAL
             require(audioMode != AUDIO_INTERNAL || Build.VERSION.SDK_INT >= 29) { "Áudio interno requer Android 10 ou superior." }
+            if (audioMode == AUDIO_INTERNAL) {
+                check(checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                    "Permissão de áudio não concedida. Autorize o acesso ao microfone/áudio."
+                }
+                android.util.Log.i("ColdClip", "Iniciando captura de áudio interno; SDK=${Build.VERSION.SDK_INT}")
+            }
             val showThermalWarnings = config.getBooleanExtra(EXTRA_TEMP_WARNING, true)
             recoveryEnabled = config.getBooleanExtra(EXTRA_RECOVERY, true)
             val effectiveHeight = if (lowPower) minOf(requestedHeight, 720) else requestedHeight
@@ -524,7 +531,9 @@ class RecorderService : Service() {
         timerRunnable?.let { mainHandler.removeCallbacks(it) }
         timerRunnable = null
         val hadRecording = isRecordingStarted
-        try { internalAudioCapture?.stop() } catch (_: Exception) { }
+        try { internalAudioCapture?.stop() } catch (e: Exception) {
+            android.util.Log.e("ColdClip", "Falha ao finalizar captura de áudio interno (Manual)", e)
+        }
         internalAudioCapture = null
         try {
             if (hadRecording) recorder?.stop()
@@ -533,7 +542,17 @@ class RecorderService : Service() {
         recorder = null
         if (hadRecording) {
             internalAudioFile?.let { audio ->
-                try { outputFile?.let { video -> Mp4AudioMuxer.merge(video, audio) } } catch (_: Exception) { }
+                val video = outputFile
+                android.util.Log.i("ColdClip", "Manual: áudio=" + audio.length() + " bytes; vídeo=" + (video?.length() ?: 0L) + " bytes")
+                try {
+                    if (video != null) Mp4AudioMuxer.merge(video, audio)
+                } catch (e: Exception) {
+                    android.util.Log.e("ColdClip", "Falha no merge de áudio (Manual)", e)
+                    mainHandler.post {
+                        Toast.makeText(this, "Falha ao juntar áudio: " + (e.message ?: "erro desconhecido"), Toast.LENGTH_LONG).show()
+                        updateNotification("Falha ao juntar áudio interno")
+                    }
+                }
             }
             val saved = outputFile?.let { publishToGallery(it) } ?: false
             Toast.makeText(
@@ -627,9 +646,12 @@ class RecorderService : Service() {
         if (clipMode != CLIP_30_SECONDS || !isRecordingStarted || recorder == null || isSavingRollingClip) return
         isSavingRollingClip = true
         try {
-            try { internalAudioCapture?.stop() } catch (_: Exception) { }
+            try { internalAudioCapture?.stop() } catch (e: Exception) {
+                android.util.Log.e("ColdClip", "Falha ao finalizar captura de áudio interno (CLIP)", e)
+            }
             internalAudioCapture = null
-            try { recorder?.stop() } catch (_: Exception) { }
+            android.util.Log.i("ColdClip", "CLIP: arquivo de áudio=" + (internalAudioFile?.length() ?: 0L) + " bytes")
+            try { recorder?.stop() catch (_: Exception) { }
             try { recorder?.release() } catch (_: Exception) { }
             recorder = null
             isRecordingStarted = false
@@ -671,9 +693,12 @@ class RecorderService : Service() {
                 try {
                     check(segments.isNotEmpty()) { "O buffer ainda não tem segmentos gravados." }
                     Mp4SegmentMerger.merge(segments, full)
-                    if (selectedAudioMode == AUDIO_INTERNAL && audioForClip != null &&
-                        audioForClip.exists() && audioForClip.length() > 0L) {
-                        Mp4AudioMuxer.merge(full, audioForClip)
+                    if (selectedAudioMode == AUDIO_INTERNAL) {
+                        check(audioForClip != null && audioForClip.exists() && audioForClip.length() > 0L) {
+                            "A captura de áudio interno não gerou dados (arquivo vazio ou ausente)."
+                        }
+                        android.util.Log.i("ColdClip", "CLIP: merge com áudio de " + audioForClip!!.length() + " bytes")
+                        Mp4AudioMuxer.merge(full, audioForClip!!)
                     }
                     Mp4ClipTrimmer.trimLastWindow(full, clip, 30_000_000L)
                     saved = publishToGallery(clip)
@@ -708,13 +733,22 @@ class RecorderService : Service() {
     private fun stopRecording() {
         timerRunnable?.let { mainHandler.removeCallbacks(it) }
         timerRunnable = null
-        try { internalAudioCapture?.stop() } catch (_: Exception) { }
+        try { internalAudioCapture?.stop() } catch (e: Exception) {
+            android.util.Log.e("ColdClip", "Falha ao finalizar captura de áudio interno (stop)", e)
+        }
         internalAudioCapture = null
         if (isRecordingStarted) try { recorder?.stop() } catch (_: Exception) { }
         try { recorder?.reset(); recorder?.release() } catch (_: Exception) { }
         recorder = null
         if (isRecordingStarted && clipMode != CLIP_30_SECONDS) internalAudioFile?.let { audio ->
-            try { outputFile?.let { video -> Mp4AudioMuxer.merge(video, audio) } } catch (_: Exception) { }
+            val video = outputFile
+            android.util.Log.i("ColdClip", "Stop: áudio=" + audio.length() + " bytes; vídeo=" + (video?.length() ?: 0L) + " bytes")
+            try {
+                if (video != null) Mp4AudioMuxer.merge(video, audio)
+            } catch (e: Exception) {
+                android.util.Log.e("ColdClip", "Falha no merge de áudio (stop)", e)
+                Toast.makeText(this, "Falha ao juntar áudio: " + (e.message ?: "erro desconhecido"), Toast.LENGTH_LONG).show()
+            }
         }
         internalAudioFile = null
         display?.release(); display = null
