@@ -14,6 +14,8 @@ import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.os.Handler
+import android.os.Looper
 import android.provider.MediaStore
 import android.util.DisplayMetrics
 import android.view.Surface
@@ -28,6 +30,8 @@ class RecorderService : Service() {
     private var outputFile: File? = null
     private var paused = false
     private var thermalListener: PowerManager.OnThermalStatusChangedListener? = null
+    private var projectionCallback: MediaProjection.Callback? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -61,6 +65,7 @@ class RecorderService : Service() {
             val requestedBitrate = config.getIntExtra(EXTRA_BITRATE, 6)
             val lowPower = config.getBooleanExtra(EXTRA_LOW_POWER, true)
             val audioMode = config.getStringExtra(EXTRA_AUDIO) ?: AUDIO_MIC
+            val showThermalWarnings = config.getBooleanExtra(EXTRA_TEMP_WARNING, true)
             val effectiveHeight = if (lowPower) minOf(requestedHeight, 720) else requestedHeight
             val effectiveFps = if (lowPower) minOf(requestedFps, 30) else requestedFps
             val effectiveBitrate = if (lowPower) minOf(requestedBitrate, 5) else requestedBitrate
@@ -91,12 +96,16 @@ class RecorderService : Service() {
             }
 
             val surface: Surface = recorder!!.surface
+            projectionCallback = object : MediaProjection.Callback() {
+                override fun onStop() { stopRecording() }
+            }
+            projection?.registerCallback(projectionCallback!!, mainHandler)
             display = projection?.createVirtualDisplay(
                 "ColdClipador", width, height, metrics.densityDpi,
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, surface, null, null
             )
             recorder?.start()
-            monitorThermalState()
+            if (showThermalWarnings) monitorThermalState()
             updateNotification("Gravando • ${effectiveHeight}p • ${effectiveFps} FPS")
         } catch (_: Exception) {
             stopRecording()
@@ -141,6 +150,8 @@ class RecorderService : Service() {
         try { recorder?.reset(); recorder?.release() } catch (_: Exception) { }
         recorder = null
         display?.release(); display = null
+        projectionCallback?.let { callback -> try { projection?.unregisterCallback(callback) } catch (_: Exception) { } }
+        projectionCallback = null
         projection?.stop(); projection = null
         if (Build.VERSION.SDK_INT >= 29) {
             val power = getSystemService(POWER_SERVICE) as PowerManager
@@ -163,9 +174,8 @@ class RecorderService : Service() {
                 if (Build.VERSION.SDK_INT >= 29) put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/Cold-clipador")
             }
             val uri = contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values) ?: return
-            contentResolver.openOutputStream(uri)?.use { output ->
-                FileInputStream(file).use { input -> input.copyTo(output) }
-            }
+            val stream = contentResolver.openOutputStream(uri) ?: throw IllegalStateException("Não foi possível abrir destino da galeria")
+            stream.use { output -> FileInputStream(file).use { input -> input.copyTo(output) } }
             file.delete()
             updateNotification("Vídeo salvo na galeria")
         } catch (_: Exception) { }
@@ -207,6 +217,7 @@ class RecorderService : Service() {
         const val EXTRA_BITRATE = "bitrate"
         const val EXTRA_LOW_POWER = "low_power"
         const val EXTRA_AUDIO = "audio"
+        const val EXTRA_TEMP_WARNING = "temp_warning"
         const val AUDIO_MIC = "microphone"
         const val AUDIO_NONE = "none"
         const val NOTIFICATION_ID = 42
