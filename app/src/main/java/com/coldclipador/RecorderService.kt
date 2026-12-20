@@ -62,6 +62,9 @@ class RecorderService : Service() {
     private var videoFps = 30
     private var videoBitrate = 5_000_000
     private var outputDirectory: File? = null
+    private val rollingSegments = mutableListOf<File>()
+    private var rollingPendingFile: File? = null
+    private var rollingSequence = 0L
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -120,6 +123,7 @@ class RecorderService : Service() {
                 .putBoolean("recording_was_active", recoveryEnabled).apply()
 
             recorder = createPreparedRecorder(outputFile!!)
+            if (clipMode == CLIP_30_SECONDS) configureRollingRecorder(recorder!!, outputFile!!)
 
             val surface: Surface = recorder!!.surface
             projectionCallback = object : MediaProjection.Callback() {
@@ -145,8 +149,7 @@ class RecorderService : Service() {
             }
             showFloatingControls()
             if (showThermalWarnings) monitorThermalState()
-            updateNotification(if (clipMode == CLIP_30_SECONDS) "Captura de 30 segundos em andamento" else "Pronto • toque em REC para começar")
-            if (clipMode == CLIP_30_SECONDS) scheduleThirtySecondStop()
+            updateNotification(if (clipMode == CLIP_30_SECONDS) "Buffer contínuo • toque em CLIP para salvar os últimos 30 s" else "Pronto • toque em REC para começar")
         } catch (_: Exception) {
             stopRecording()
         }
@@ -163,7 +166,7 @@ class RecorderService : Service() {
                 setBackgroundColor(Color.argb(210, 25, 25, 25))
             }
             val bubble = TextView(this).apply {
-                text = if (clipMode == CLIP_MANUAL) "REC" else "30s"
+                text = if (clipMode == CLIP_MANUAL) "REC" else "CLIP"
                 textSize = 16f
                 gravity = Gravity.CENTER
                 setTextColor(Color.WHITE)
@@ -175,6 +178,8 @@ class RecorderService : Service() {
                 setOnClickListener {
                     if (clipMode == CLIP_MANUAL && !isRecordingStarted) {
                         startManualRecording()
+                    } else if (clipMode == CLIP_30_SECONDS) {
+                        saveRollingClip()
                     } else {
                         overlayControls?.let { controls ->
                             controls.visibility = if (controls.visibility == View.VISIBLE) View.GONE else View.VISIBLE
@@ -437,6 +442,105 @@ class RecorderService : Service() {
         }
     }
 
+    /**
+     * Mantém vários arquivos curtos em rotação. O MediaRecorder troca para o
+     * próximo arquivo ao atingir o limite, sem interromper a projeção da tela.
+     */
+    private fun configureRollingRecorder(target: MediaRecorder, firstFile: File) {
+        rollingSegments.clear()
+        rollingSegments.add(firstFile)
+        rollingPendingFile = File(firstFile.parentFile, "rolling_${System.currentTimeMillis()}_${rollingSequence++}.mp4")
+        target.setMaxFileSize(8L * 1024L * 1024L)
+        target.setNextOutputFile(rollingPendingFile!!)
+        target.setOnInfoListener { active, what, _ ->
+            if (what == MediaRecorder.MEDIA_RECORDER_INFO_NEXT_OUTPUT_FILE_STARTED) {
+                rollingPendingFile?.let { started ->
+                    rollingSegments.add(started)
+                    while (rollingSegments.size > 6) {
+                        val old = rollingSegments.removeAt(0)
+                        if (old != outputFile) old.delete()
+                    }
+                }
+                val next = File(outputDirectory ?: filesDir, "rolling_${System.currentTimeMillis()}_${rollingSequence++}.mp4")
+                rollingPendingFile = next
+                try {
+                    active.setNextOutputFile(next)
+                } catch (_: Exception) {
+                    updateNotification("Falha ao preparar próximo segmento do buffer")
+                }
+            }
+        }
+    }
+
+    /**
+     * Ao tocar na bolinha, fecha o segmento atual, remuxa os segmentos recentes,
+     * sincroniza a faixa de áudio interno quando selecionada e recorta 30 s.
+     * Em seguida reinicia o buffer mantendo a projeção e a bolinha ativas.
+     */
+    private fun saveRollingClip() {
+        if (clipMode != CLIP_30_SECONDS || !isRecordingStarted || recorder == null) return
+        val now = SystemClock.elapsedRealtime()
+        try {
+            try { internalAudioCapture?.stop() } catch (_: Exception) { }
+            internalAudioCapture = null
+            try { recorder?.stop() } catch (_: Exception) { }
+            try { recorder?.release() } catch (_: Exception) { }
+            recorder = null
+            isRecordingStarted = false
+
+            val segments = rollingSegments.filter { it.exists() && it.length() > 0L }.toList()
+            val full = File(outputDirectory ?: filesDir, "rolling_full_${System.currentTimeMillis()}.mp4")
+            val clip = File(outputDirectory ?: filesDir, "coldclip_${System.currentTimeMillis()}.mp4")
+            check(segments.isNotEmpty()) { "O buffer ainda não tem segmentos gravados." }
+            Mp4SegmentMerger.merge(segments, full)
+
+            internalAudioFile?.let { audio ->
+                if (selectedAudioMode == AUDIO_INTERNAL && audio.exists() && audio.length() > 0L) {
+                    Mp4AudioMuxer.merge(full, audio)
+                }
+            }
+            internalAudioFile = null
+            Mp4ClipTrimmer.trimLastWindow(full, clip, 30_000_000L)
+            full.delete()
+            segments.forEach { it.delete() }
+            rollingPendingFile?.delete()
+            rollingPendingFile = null
+
+            val saved = publishToGallery(clip)
+            Toast.makeText(
+                this,
+                if (saved) "Clipe dos últimos 30 segundos salvo!"
+                else "Não foi possível salvar o clipe. Aguarde mais alguns segundos e tente novamente.",
+                Toast.LENGTH_LONG
+            ).show()
+
+            val nextFile = File(outputDirectory ?: filesDir, "coldclip_${System.currentTimeMillis()}.mp4")
+            val nextRecorder = createPreparedRecorder(nextFile)
+            configureRollingRecorder(nextRecorder, nextFile)
+            display?.setSurface(nextRecorder.surface)
+            nextRecorder.start()
+            outputFile = nextFile
+            recorder = nextRecorder
+            isRecordingStarted = true
+            recordingStartedAt = SystemClock.elapsedRealtime()
+            rollingSegments.clear()
+            rollingSegments.add(nextFile)
+            if (selectedAudioMode == AUDIO_INTERNAL && projection != null) {
+                internalAudioFile = File(nextFile.parentFile, "coldclip_audio_${System.currentTimeMillis()}.m4a")
+                internalAudioCapture = InternalAudioCapture(projection!!, internalAudioFile!!).also { it.start() }
+            }
+            overlayTimer?.text = "00:00"
+            updateNotification("Buffer de 30 segundos em andamento")
+            getSharedPreferences("recording", MODE_PRIVATE).edit()
+                .putString("last_output_path", if (recoveryEnabled) nextFile.absolutePath else null)
+                .putBoolean("recording_was_active", recoveryEnabled).apply()
+        } catch (error: Exception) {
+            Toast.makeText(this, "Erro ao criar o clipe: ${error.message ?: "falha desconhecida"}", Toast.LENGTH_LONG).show()
+            updateNotification("Erro ao salvar clipe. A captura foi encerrada.")
+            stopRecording()
+        }
+    }
+
     private fun scheduleThirtySecondStop(remainingMs: Long = 30_000L) {
         autoStopRunnable?.let { mainHandler.removeCallbacks(it) }
         autoStopAtElapsed = SystemClock.elapsedRealtime() + remainingMs
@@ -455,7 +559,7 @@ class RecorderService : Service() {
         if (isRecordingStarted) try { recorder?.stop() } catch (_: Exception) { }
         try { recorder?.reset(); recorder?.release() } catch (_: Exception) { }
         recorder = null
-        if (isRecordingStarted) internalAudioFile?.let { audio ->
+        if (isRecordingStarted && clipMode != CLIP_30_SECONDS) internalAudioFile?.let { audio ->
             try { outputFile?.let { video -> Mp4AudioMuxer.merge(video, audio) } } catch (_: Exception) { }
         }
         internalAudioFile = null
@@ -469,7 +573,11 @@ class RecorderService : Service() {
         }
         thermalListener = null
         removeFloatingControls()
-        val saved = if (isRecordingStarted) outputFile?.let { publishToGallery(it) } ?: false else false
+        val saved = if (isRecordingStarted && clipMode != CLIP_30_SECONDS) outputFile?.let { publishToGallery(it) } ?: false else false
+        rollingPendingFile?.delete()
+        rollingPendingFile = null
+        rollingSegments.forEach { if (it != outputFile) it.delete() }
+        rollingSegments.clear()
         if (autoClip) {
             mainHandler.post {
                 Toast.makeText(this, if (saved) "✓ Clip de 30 segundos salvo na galeria!" else "Não foi possível salvar o clip na galeria.", Toast.LENGTH_LONG).show()
