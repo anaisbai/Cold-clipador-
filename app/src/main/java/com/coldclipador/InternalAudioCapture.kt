@@ -8,7 +8,7 @@ import android.media.MediaCodecInfo
 import android.media.MediaFormat
 import android.media.MediaMuxer
 import android.media.projection.MediaProjection
-import android.media.projection.AudioPlaybackCaptureConfiguration
+import android.media.AudioPlaybackCaptureConfiguration
 import android.os.Build
 import java.io.File
 import java.nio.ByteBuffer
