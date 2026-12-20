@@ -594,7 +594,9 @@ class RecorderService : Service() {
         val saved = if (isRecordingStarted && clipMode != CLIP_30_SECONDS) outputFile?.let { publishToGallery(it) } ?: false else false
         rollingPendingFile?.delete()
         rollingPendingFile = null
-        rollingSegments.forEach { if (it != outputFile) it.delete() }
+        // Os segmentos antigos pertencem ao worker que está montando o clipe.
+        // Não os apague antes de o remux terminar.
+        if (!isSavingRollingClip) rollingSegments.forEach { if (it != outputFile) it.delete() }
         rollingSegments.clear()
         if (autoClip) {
             mainHandler.post {
