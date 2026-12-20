@@ -195,6 +195,7 @@ class MainActivity : ComponentActivity() {
                         OutlinedButton(onClick = { sendRecorderAction(RecorderService.ACTION_PAUSE) }, modifier = Modifier.fillMaxWidth()) { Text("Pausar") }
                         OutlinedButton(onClick = { sendRecorderAction(RecorderService.ACTION_RESUME) }, modifier = Modifier.fillMaxWidth()) { Text("Continuar") }
                         OutlinedButton(onClick = { sendRecorderAction(RecorderService.ACTION_STOP) }, modifier = Modifier.fillMaxWidth()) { Text("Parar e salvar na galeria") }
+                        OutlinedButton(onClick = { sendRecorderAction(RecorderService.ACTION_STOP_ALL) }, modifier = Modifier.fillMaxWidth()) { Text("Parar tudo") }
                         Text(
                             "Esta versão inclui gravação de tela, microfone, áudio interno em Android 10+, controles flutuantes e recuperação de arquivos legíveis. O áudio interno depende de o aplicativo reproduzido permitir captura. Economia de bateria reduz a gravação para no máximo 720p/30 FPS.",
                             style = MaterialTheme.typography.bodySmall
