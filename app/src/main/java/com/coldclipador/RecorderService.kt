@@ -57,6 +57,11 @@ class RecorderService : Service() {
     private var pausedDuration = 0L
     private var pauseStartedAt = 0L
     private var timerRunnable: Runnable? = null
+    private var videoWidth = 0
+    private var videoHeight = 0
+    private var videoFps = 30
+    private var videoBitrate = 5_000_000
+    private var outputDirectory: File? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -104,25 +109,17 @@ class RecorderService : Service() {
             val height = ((metrics.heightPixels * scale).toInt() / 2) * 2
 
             val outputDir = getExternalFilesDir("Recordings") ?: filesDir
+            outputDirectory = outputDir
+            videoWidth = width.coerceAtLeast(2)
+            videoHeight = height.coerceAtLeast(2)
+            videoFps = effectiveFps
+            videoBitrate = effectiveBitrate * 1_000_000
             outputFile = File(outputDir, "coldclip_${System.currentTimeMillis()}.mp4")
             getSharedPreferences("recording", MODE_PRIVATE).edit()
                 .putString("last_output_path", if (recoveryEnabled) outputFile?.absolutePath else null)
                 .putBoolean("recording_was_active", recoveryEnabled).apply()
 
-            recorder = if (Build.VERSION.SDK_INT >= 31) MediaRecorder(this) else MediaRecorder()
-            recorder?.apply {
-                setVideoSource(MediaRecorder.VideoSource.SURFACE)
-                if (audioMode == AUDIO_MIC) setAudioSource(MediaRecorder.AudioSource.MIC)
-                setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
-                setVideoEncoder(MediaRecorder.VideoEncoder.H264)
-                if (audioMode == AUDIO_MIC) setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-                setVideoSize(width.coerceAtLeast(2), height.coerceAtLeast(2))
-                setVideoFrameRate(effectiveFps)
-                setVideoEncodingBitRate(effectiveBitrate * 1_000_000)
-                if (audioMode == AUDIO_MIC) setAudioEncodingBitRate(128_000)
-                setOutputFile(outputFile!!.absolutePath)
-                prepare()
-            }
+            recorder = createPreparedRecorder(outputFile!!)
 
             val surface: Surface = recorder!!.surface
             projectionCallback = object : MediaProjection.Callback() {
@@ -210,7 +207,9 @@ class RecorderService : Service() {
             }
             val stop = Button(this).apply {
                 text = "Parar e salvar"
-                setOnClickListener { stopRecording() }
+                setOnClickListener {
+                    if (clipMode == CLIP_MANUAL) stopAndSaveManualTake() else stopRecording()
+                }
             }
             if (clipMode == CLIP_MANUAL) {
                 controls.addView(pause)
@@ -343,6 +342,76 @@ class RecorderService : Service() {
             } catch (_: Exception) {
                 Toast.makeText(this, "Não foi possível continuar a gravação.", Toast.LENGTH_LONG).show()
             }
+        }
+    }
+
+    private fun createPreparedRecorder(file: File): MediaRecorder {
+        val result = if (Build.VERSION.SDK_INT >= 31) MediaRecorder(this) else MediaRecorder()
+        result.apply {
+            setVideoSource(MediaRecorder.VideoSource.SURFACE)
+            if (selectedAudioMode == AUDIO_MIC) setAudioSource(MediaRecorder.AudioSource.MIC)
+            setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+            setVideoEncoder(MediaRecorder.VideoEncoder.H264)
+            if (selectedAudioMode == AUDIO_MIC) setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+            setVideoSize(videoWidth.coerceAtLeast(2), videoHeight.coerceAtLeast(2))
+            setVideoFrameRate(videoFps)
+            setVideoEncodingBitRate(videoBitrate)
+            if (selectedAudioMode == AUDIO_MIC) setAudioEncodingBitRate(128_000)
+            setOutputFile(file.absolutePath)
+            prepare()
+        }
+        return result
+    }
+
+    /**
+     * Finaliza apenas a tomada manual atual. Mantém a projeção e a bolinha
+     * ativas, preparando um novo arquivo para a próxima gravação.
+     */
+    private fun stopAndSaveManualTake() {
+        if (clipMode != CLIP_MANUAL || recorder == null) return
+        timerRunnable?.let { mainHandler.removeCallbacks(it) }
+        timerRunnable = null
+        val hadRecording = isRecordingStarted
+        try { internalAudioCapture?.stop() } catch (_: Exception) { }
+        internalAudioCapture = null
+        try {
+            if (hadRecording) recorder?.stop()
+        } catch (_: Exception) { }
+        try { recorder?.release() } catch (_: Exception) { }
+        recorder = null
+        if (hadRecording) {
+            internalAudioFile?.let { audio ->
+                try { outputFile?.let { video -> Mp4AudioMuxer.merge(video, audio) } } catch (_: Exception) { }
+            }
+            val saved = outputFile?.let { publishToGallery(it) } ?: false
+            Toast.makeText(
+                this,
+                if (saved) "Gravação salva. Toque em REC para gravar novamente."
+                else "Não foi possível salvar a gravação.",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+        internalAudioFile = null
+        paused = false
+        isRecordingStarted = false
+        pausedDuration = 0L
+        pauseStartedAt = 0L
+        try {
+            val nextFile = File(outputDirectory ?: filesDir, "coldclip_${System.currentTimeMillis()}.mp4")
+            val nextRecorder = createPreparedRecorder(nextFile)
+            display?.setSurface(nextRecorder.surface)
+            outputFile = nextFile
+            recorder = nextRecorder
+            overlayTimer?.text = "00:00"
+            updateOverlayPauseButton()
+            overlayControls?.visibility = View.GONE
+            updateNotification("Pronto • toque em REC para começar")
+            getSharedPreferences("recording", MODE_PRIVATE).edit()
+                .putString("last_output_path", if (recoveryEnabled) nextFile.absolutePath else null)
+                .putBoolean("recording_was_active", recoveryEnabled).apply()
+        } catch (_: Exception) {
+            Toast.makeText(this, "Não foi possível preparar a próxima gravação.", Toast.LENGTH_LONG).show()
+            stopRecording()
         }
     }
 
