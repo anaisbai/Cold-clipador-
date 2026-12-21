@@ -276,10 +276,6 @@ class MainActivity : ComponentActivity() {
     private var checkingAppControl = false
 
     private fun startCaptureWithPermissions() {
-        if (remoteAppActive == false) {
-            Toast.makeText(this, "Cold Clipador desativado pelo painel de controle.", Toast.LENGTH_LONG).show()
-            return
-        }
         if (checkingAppControl) return
         checkingAppControl = true
         Toast.makeText(this, "Verificando autorização do Cold Clipador...", Toast.LENGTH_SHORT).show()
