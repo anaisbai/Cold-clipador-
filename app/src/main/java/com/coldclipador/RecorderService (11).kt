@@ -739,6 +739,19 @@ class RecorderService : Service() {
             showClipResult(false)
             return
         }
+        // Cada salvamento reinicia o MediaRecorder e, portanto, o buffer.
+        // Não permita exportar um clipe menor que 30 s enquanto ele se recompõe.
+        val bufferedMs = (SystemClock.elapsedRealtime() - recordingStartedAt).coerceAtLeast(0L)
+        if (bufferedMs < 30_000L) {
+            showClipResult(false)
+            val remainingSeconds = ((30_000L - bufferedMs + 999L) / 1000L).toInt()
+            Toast.makeText(
+                this,
+                "Buffer sendo recomposto. Aguarde mais $remainingSeconds s para salvar 30 segundos completos.",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
         pendingSaves++
         try {
             // Marca o fim do áudio no MESMO instante em que o vídeo termina.
