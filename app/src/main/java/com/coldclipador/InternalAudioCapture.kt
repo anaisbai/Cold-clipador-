@@ -31,8 +31,10 @@ class InternalAudioCapture(
     private val ringLock = Any()
     @Volatile private var ringFormat: MediaFormat? = null
     @Volatile private var startNs = 0L
+    private val sampleRate = 44100
 
     fun nowUs(): Long = (System.nanoTime() - startNs) / 1000L
+    fun isHealthy(): Boolean = running.get() && failure == null
     @Volatile private var recorder: AudioRecord? = null
     @Volatile private var encoder: MediaCodec? = null
     private var worker: Thread? = null
@@ -40,7 +42,6 @@ class InternalAudioCapture(
 
     fun start() {
         check(Build.VERSION.SDK_INT >= 29) { "Áudio interno requer Android 10 ou superior." }
-        val sampleRate = 44100
         val channelMask = AudioFormat.CHANNEL_IN_STEREO
         val minBuffer = AudioRecord.getMinBufferSize(
             sampleRate, channelMask, AudioFormat.ENCODING_PCM_16BIT
@@ -59,7 +60,7 @@ class InternalAudioCapture(
             .build()
         val audioRecord = AudioRecord.Builder()
             .setAudioFormat(format)
-            .setBufferSizeInBytes(maxOf(minBuffer * 2, sampleRate / 2))
+            .setBufferSizeInBytes(maxOf(minBuffer * 4, sampleRate * 4))
             .setAudioPlaybackCaptureConfig(playbackConfig)
             .build()
         val codec = try {
@@ -103,6 +104,8 @@ class InternalAudioCapture(
     }
 
     private fun encodeLoop(audio: AudioRecord, codec: MediaCodec, sampleRate: Int) {
+        android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_AUDIO)
+        var framesQueued = 0L
         val info = MediaCodec.BufferInfo()
         val pcm = ByteArray(8192)
         val ringMode = ringWindowMs > 0L
@@ -124,7 +127,23 @@ class InternalAudioCapture(
                             input.clear()
                             val n = minOf(read, input.remaining())
                             input.put(pcm, 0, n)
-                            codec.queueInputBuffer(inputIndex, 0, n, nowUs().coerceAtLeast(0L), 0)
+                            codec.queueInputBuffer(inputIndex, 0, n,
+                                framesQueued * 1_000_000L / sampleRate, 0)
+                            framesQueued += n / 4
+                        }
+                        // se o áudio atrasou mais de 200 ms, preenche com silêncio
+                        val silence = ByteArray(8192)
+                        var guard = 0
+                        while (guard++ < 8 &&
+                            nowUs() - framesQueued * 1_000_000L / sampleRate > 200_000L) {
+                            val idx = codec.dequeueInputBuffer(0)
+                            if (idx < 0) break
+                            val input = codec.getInputBuffer(idx)!!
+                            input.clear()
+                            input.put(silence, 0, 8192)
+                            codec.queueInputBuffer(idx, 0, 8192,
+                                framesQueued * 1_000_000L / sampleRate, 0)
+                            framesQueued += 8192 / 4
                         }
                     } else if (read < 0 && !stopped.get()) {
                         failure = IllegalStateException("Leitura do áudio interno falhou (código $read)")
@@ -187,6 +206,9 @@ class InternalAudioCapture(
             ?: throw IllegalStateException("O áudio interno ainda não capturou nada.")
         val snapshot = synchronized(ringLock) { ring.toList() }
         val windowStart = endUs - windowUs
+        android.util.Log.i("ColdClip", "export: amostras=${snapshot.size} " +
+            "primeiro=${snapshot.firstOrNull()?.ptsUs} ultimo=${snapshot.lastOrNull()?.ptsUs} " +
+            "janela=$windowStart..$endUs")
         val selected = snapshot.filter { it.ptsUs in windowStart..endUs }
         check(selected.isNotEmpty()) {
             "Sem áudio interno nos últimos segundos (nada tocando ou o app bloqueia a captura)."
