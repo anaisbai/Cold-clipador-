@@ -252,7 +252,7 @@ class InternalAudioCapture(
 }
 
 object Mp4AudioMuxer {
-    fun merge(video: File, audio: File) {
+    fun merge(video: File, audio: File, audioWindowUs: Long = 0L) {
         check(video.exists() && video.length() > 0L) { "Arquivo de vídeo vazio ou ausente." }
         check(audio.exists() && audio.length() > 0L) { "A captura de áudio interno gerou um arquivo vazio." }
         val temp = File(video.parentFile, video.nameWithoutExtension + "_mux.mp4")
@@ -282,6 +282,18 @@ object Mp4AudioMuxer {
             }
             check(videoTracks > 0) { "O vídeo não contém uma faixa de vídeo." }
             check(audioTracks > 0) { "O arquivo capturado não contém uma faixa de áudio AAC." }
+            var audioOffsetUs = 0L
+            if (audioWindowUs > 0L) {
+                val videoDurationUs = (0 until videoExtractor.trackCount)
+                    .map { videoExtractor.getTrackFormat(it) }
+                    .filter { it.getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true &&
+                              it.containsKey(MediaFormat.KEY_DURATION) }
+                    .maxOfOrNull { it.getLong(MediaFormat.KEY_DURATION) } ?: 0L
+                audioOffsetUs = videoDurationUs - audioWindowUs
+            }
+            fun timeOf(i: Int) =
+                extractors[i].sampleTime + if (i == 1) audioOffsetUs else 0L
+
             muxer.start()
 
             // MediaMuxer recebe amostras intercaladas pela ordem dos timestamps.
@@ -294,17 +306,22 @@ object Mp4AudioMuxer {
                 }
             }
             while (true) {
-                val extractorIndex = extractors.indices
+                val idx = extractors.indices
                     .filter { extractors[it].sampleTrackIndex >= 0 }
-                    .minByOrNull { extractors[it].sampleTime } ?: break
-                val extractor = extractors[extractorIndex]
+                    .minByOrNull { timeOf(it) } ?: break
+                val extractor = extractors[idx]
+                val t = timeOf(idx)
+                if (t < 0L) {
+                    extractor.advance()
+                    continue
+                }
                 val inputTrack = extractor.sampleTrackIndex
-                val outputTrack = trackMap[extractorIndex to inputTrack]
+                val outputTrack = trackMap[idx to inputTrack]
                     ?: throw IllegalStateException("Faixa sem destino durante a montagem.")
                 buffer.clear()
                 val size = extractor.readSampleData(buffer, 0)
                 if (size < 0) break
-                info.set(0, size, extractor.sampleTime, extractor.sampleFlags)
+                info.set(0, size, t, extractor.sampleFlags)
                 muxer.writeSampleData(outputTrack, buffer, info)
                 extractor.advance()
             }
