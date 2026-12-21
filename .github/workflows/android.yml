@@ -21,17 +21,22 @@ jobs:
         run: gradle assembleDebug
       - name: Assemble release APK
         run: gradle assembleRelease
-      - name: Upload debug APK
+      - name: Rename APKs to Cold Clipador
+        run: |
+          mkdir -p artifacts
+          cp app/build/outputs/apk/debug/app-debug.apk "artifacts/Cold Clipador - Debug.apk"
+          cp app/build/outputs/apk/release/app-release.apk "artifacts/Cold Clipador - Release.apk"
+      - name: Upload Cold Clipador Debug
         uses: actions/upload-artifact@v4
         with:
-          name: cold-clipador-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: Cold Clipador - Debug
+          path: artifacts/Cold Clipador - Debug.apk
           if-no-files-found: error
           retention-days: 7
-      - name: Upload release APK
+      - name: Upload Cold Clipador Release
         uses: actions/upload-artifact@v4
         with:
-          name: cold-clipador-release-apk
-          path: app/build/outputs/apk/release/app-release.apk
+          name: Cold Clipador - Release
+          path: artifacts/Cold Clipador - Release.apk
           if-no-files-found: error
           retention-days: 7
