@@ -64,8 +64,14 @@ object Mp4SegmentMerger {
                 extractor.setDataSource(file.absolutePath)
 
                 var declaredSegmentDurationUs = 0L
+                var fallbackFrameUs = 33_333L
                 for (trackIndex in 0 until extractor.trackCount) {
                     val format = extractor.getTrackFormat(trackIndex)
+                    if (format.getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true &&
+                        format.containsKey(MediaFormat.KEY_FRAME_RATE)) {
+                        val frameRate = runCatching { format.getInteger(MediaFormat.KEY_FRAME_RATE) }.getOrDefault(0)
+                        if (frameRate > 0) fallbackFrameUs = 1_000_000L / frameRate
+                    }
                     if (format.containsKey(MediaFormat.KEY_DURATION)) {
                         declaredSegmentDurationUs = maxOf(
                             declaredSegmentDurationUs,
@@ -106,10 +112,8 @@ object Mp4SegmentMerger {
                     if (!extractor.advance()) break
                 }
 
-                // KEY_DURATION normalmente já inclui a duração do último frame.
-                // Se não estiver disponível, reserva um intervalo de frame para não
-                // sobrepor o primeiro timestamp do próximo segmento.
-                val fallbackFrameUs = 33_333L
+                // Usa a duração real do frame (inclusive 16,6 ms em 60 FPS)
+                // quando KEY_DURATION não estiver disponível.
                 val observedDurationUs = if (lastSampleTimeUs >= 0L) lastSampleTimeUs + fallbackFrameUs else 0L
                 val segmentDurationUs = maxOf(declaredSegmentDurationUs, observedDurationUs)
                 timelineOffsetUs += segmentDurationUs
