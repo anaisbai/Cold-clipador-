@@ -200,6 +200,9 @@ class RecorderService : Service() {
                 recorder?.start()
                 isRecordingStarted = true
                 recordingStartedAt = SystemClock.elapsedRealtime()
+                // setNextOutputFile é armado somente depois de start(): alguns
+                // MediaRecorder lançam IllegalStateException se chamado antes.
+                armFirstRollingOutput()
                 if (audioMode == AUDIO_INTERNAL) startInternalAudioSafely(outputDir)
             }
             // Attach the floating control after capture has started. Some devices
@@ -724,7 +727,6 @@ class RecorderService : Service() {
         }
         rollingPendingFile = File(firstFile.parentFile, "rolling_${System.currentTimeMillis()}_${rollingSequence++}.mp4")
         target.setMaxFileSize(2L * 1024L * 1024L)
-        target.setNextOutputFile(rollingPendingFile!!)
         target.setOnInfoListener { active, what, _ ->
             if (what == MediaRecorder.MEDIA_RECORDER_INFO_NEXT_OUTPUT_FILE_STARTED) {
                 val started = rollingPendingFile
@@ -752,6 +754,18 @@ class RecorderService : Service() {
                     updateNotification("Falha ao preparar próximo segmento do buffer")
                 }
             }
+        }
+    }
+
+    /** Arma o próximo arquivo depois que o MediaRecorder já entrou em gravação. */
+    private fun armFirstRollingOutput() {
+        val next = rollingPendingFile ?: return
+        try {
+            recorder?.setNextOutputFile(next)
+        } catch (error: Exception) {
+            android.util.Log.e("ColdClip", "Falha ao armar primeiro segmento do buffer", error)
+            updateNotification("Falha ao preparar buffer contínuo: ${error.message ?: error.javaClass.simpleName}")
+            throw error
         }
     }
 
