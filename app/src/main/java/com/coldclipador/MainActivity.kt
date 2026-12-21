@@ -16,6 +16,8 @@ import android.media.projection.MediaProjectionManager
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
 import android.net.Uri
@@ -32,6 +34,44 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 
 class MainActivity : ComponentActivity() {
+    private val appControlHandler = Handler(Looper.getMainLooper())
+    @Volatile private var remoteAppActive: Boolean? = null
+    @Volatile private var appControlCheckRunning = false
+
+    private val appControlPoll = object : Runnable {
+        override fun run() {
+            if (appControlCheckRunning) {
+                appControlHandler.postDelayed(this, 1000L)
+                return
+            }
+            appControlCheckRunning = true
+            Thread {
+                val active = SupabaseAppControl.isAppActive()
+                runOnUiThread {
+                    appControlCheckRunning = false
+                    if (active != null) {
+                        val wasActive = remoteAppActive
+                        remoteAppActive = active
+                        if (!active && wasActive != false) {
+                            Toast.makeText(this@MainActivity, "Cold Clipador desativado pelo painel de controle.", Toast.LENGTH_LONG).show()
+                        }
+                    }
+                    appControlHandler.postDelayed(this, 5000L)
+                }
+            }.start()
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        appControlHandler.removeCallbacks(appControlPoll)
+        appControlPoll.run()
+    }
+
+    override fun onPause() {
+        appControlHandler.removeCallbacks(appControlPoll)
+        super.onPause()
+    }
     private var requestedHeight = 720
     private var requestedFps = 60
     private var requestedBitrate = 6
@@ -274,6 +314,10 @@ class MainActivity : ComponentActivity() {
     private var checkingAppControl = false
 
     private fun startCaptureWithPermissions() {
+        if (remoteAppActive == false) {
+            Toast.makeText(this, "Cold Clipador desativado pelo painel de controle.", Toast.LENGTH_LONG).show()
+            return
+        }
         if (checkingAppControl) return
         checkingAppControl = true
         Toast.makeText(this, "Verificando autorização do Cold Clipador...", Toast.LENGTH_SHORT).show()
