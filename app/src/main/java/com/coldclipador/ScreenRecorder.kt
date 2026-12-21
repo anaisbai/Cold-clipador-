@@ -92,7 +92,18 @@ class ScreenRecorder(
             format.setInteger(MediaFormat.KEY_FRAME_RATE, fps)
             format.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
             format.setInteger("max-bframes", 0)
-            videoCodec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+            // Escolhe explicitamente um encoder que declare suportar esta resolução e FPS.
+            // createEncoderByType() podia selecionar outro encoder H.264, limitado a 30 FPS,
+            // mesmo quando outro codec do aparelho suportava 60 FPS.
+            val compatibleEncoder = android.media.MediaCodecList(android.media.MediaCodecList.REGULAR_CODECS)
+                .codecInfos.firstOrNull { info ->
+                    info.isEncoder && info.supportedTypes.any { it.equals(MediaFormat.MIMETYPE_VIDEO_AVC, true) } &&
+                        try {
+                            info.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC)
+                                .videoCapabilities.areSizeAndRateSupported(width, height, fps.toDouble())
+                        } catch (_: Exception) { false }
+                } ?: throw IllegalStateException("Nenhum encoder H.264 suporta ${width}x${height} a ${fps} FPS.")
+            videoCodec = MediaCodec.createByCodecName(compatibleEncoder.name)
             val caps = videoCodec.codecInfo.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC).encoderCapabilities
             if (caps.isBitrateModeSupported(MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR)) {
                 format.setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR)
