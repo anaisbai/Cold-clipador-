@@ -937,6 +937,7 @@ class RecorderService : Service() {
                 if ((rollingFileUseCounts[file.absolutePath] ?: 0) == 0) file.delete()
             }
             rollingSegments.clear()
+            rollingActiveFile?.delete()
             rollingActiveFile = null
         }
         getSharedPreferences("recording", MODE_PRIVATE).edit()
