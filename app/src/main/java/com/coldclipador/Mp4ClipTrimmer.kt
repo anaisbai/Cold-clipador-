@@ -14,7 +14,7 @@ import java.nio.ByteBuffer
  * pois um MP4 H.264 não pode começar corretamente em qualquer frame.
  */
 object Mp4ClipTrimmer {
-    fun trimLastWindow(source: File, destination: File, windowUs: Long = 30_000_000L) {
+    fun trimLastWindow(source: File, destination: File, windowUs: Long = 30_000_000L, endOffsetFromEndUs: Long = 0L) {
         require(windowUs > 0L) { "A duração do clipe precisa ser positiva." }
         require(source.exists() && source.length() > 0L) { "Arquivo de origem vazio." }
         destination.parentFile?.mkdirs()
@@ -28,16 +28,20 @@ object Mp4ClipTrimmer {
                     ?.startsWith("video/") == true
             } ?: throw IllegalStateException("O arquivo não contém vídeo.")
 
-            var durationUs = 0L
-            for (index in 0 until extractor.trackCount) {
-                val format = extractor.getTrackFormat(index)
-                if (format.containsKey(MediaFormat.KEY_DURATION)) {
-                    durationUs = maxOf(durationUs, format.getLong(MediaFormat.KEY_DURATION))
-                }
-            }
+            // A duração do clipe deve vir da faixa de vídeo. A faixa AAC pode
+            // terminar alguns milissegundos depois por padding do encoder.
+            val videoFormat = extractor.getTrackFormat(videoTrack)
+            val durationUs = if (videoFormat.containsKey(MediaFormat.KEY_DURATION)) {
+                runCatching { videoFormat.getLong(MediaFormat.KEY_DURATION) }.getOrDefault(0L)
+            } else 0L
             require(durationUs > 0L) { "Não foi possível identificar a duração do vídeo." }
 
-            val requestedStartUs = (durationUs - windowUs).coerceAtLeast(0L)
+            require(endOffsetFromEndUs >= 0L) { "O deslocamento final não pode ser negativo." }
+            require(durationUs >= windowUs + endOffsetFromEndUs) {
+                "O buffer ainda não contém 30 segundos completos até o instante do toque."
+            }
+            val requestedEndUs = (durationUs - endOffsetFromEndUs).coerceIn(1L, durationUs)
+            val requestedStartUs = requestedEndUs - windowUs
             extractor.selectTrack(videoTrack)
             extractor.seekTo(requestedStartUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
             val clipStartUs = extractor.sampleTime
@@ -69,7 +73,7 @@ object Mp4ClipTrimmer {
                 val outputTrack = trackMap.firstOrNull { it.first == inputTrack }?.second
                     ?: throw IllegalStateException("Faixa sem destino durante o recorte.")
                 val sampleTimeUs = extractor.sampleTime
-                if (sampleTimeUs >= durationUs) break
+                if (sampleTimeUs >= requestedEndUs) break
                 buffer.clear()
                 val sampleSize = extractor.readSampleData(buffer, 0)
                 if (sampleSize < 0) break

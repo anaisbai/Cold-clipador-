@@ -62,42 +62,66 @@ object Mp4SegmentMerger {
                 val extractor = MediaExtractor()
                 extractors.add(extractor)
                 extractor.setDataSource(file.absolutePath)
-                var declaredSegmentDurationUs = 0L
+
+                // A linha do tempo entre segmentos deve seguir o vídeo, não o áudio:
+                // a duração AAC pode ultrapassar a do vídeo por causa de padding.
+                var declaredVideoDurationUs = 0L
+                var fallbackFrameUs = 33_333L
+                val inputVideoTracks = mutableSetOf<Int>()
                 for (trackIndex in 0 until extractor.trackCount) {
                     val format = extractor.getTrackFormat(trackIndex)
-                    if (format.containsKey(MediaFormat.KEY_DURATION)) {
-                        declaredSegmentDurationUs = maxOf(
-                            declaredSegmentDurationUs,
-                            runCatching { format.getLong(MediaFormat.KEY_DURATION) }.getOrDefault(0L)
-                        )
+                    if (format.getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true) {
+                        inputVideoTracks.add(trackIndex)
+                        if (format.containsKey(MediaFormat.KEY_FRAME_RATE)) {
+                            val frameRate = runCatching { format.getInteger(MediaFormat.KEY_FRAME_RATE) }.getOrDefault(0)
+                            if (frameRate > 0) fallbackFrameUs = 1_000_000L / frameRate
+                        }
+                        if (format.containsKey(MediaFormat.KEY_DURATION)) {
+                            declaredVideoDurationUs = maxOf(
+                                declaredVideoDurationUs,
+                                runCatching { format.getLong(MediaFormat.KEY_DURATION) }.getOrDefault(0L)
+                            )
+                        }
                     }
-                }
-                val inputByMime = mutableMapOf<String, Int>()
-                for (i in 0 until extractor.trackCount) {
-                    val mime = extractor.getTrackFormat(i).getString(MediaFormat.KEY_MIME) ?: continue
-                    if (mime in trackMimes && !inputByMime.containsKey(mime)) inputByMime[mime] = i
                 }
 
-                var segmentDurationUs = 0L
-                for (mimeIndex in trackMimes.indices) {
-                    val inputTrack = inputByMime[trackMimes[mimeIndex]] ?: continue
-                    extractor.selectTrack(inputTrack)
-                    extractor.seekTo(0L, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
-                    while (true) {
-                        buffer.clear()
-                        val size = extractor.readSampleData(buffer, 0)
-                        if (size < 0) break
-                        val pts = extractor.sampleTime
-                        if (pts >= 0L) {
-                            segmentDurationUs = maxOf(segmentDurationUs, pts)
-                            info.set(0, size, pts + timelineOffsetUs, extractor.sampleFlags)
-                            muxer.writeSampleData(outputTracks[mimeIndex], buffer, info)
-                        }
-                        if (!extractor.advance()) break
-                    }
-                    extractor.unselectTrack(inputTrack)
+                // Associa cada faixa de entrada à faixa correspondente do primeiro segmento.
+                // A leitura abaixo percorre todas as faixas juntas, em ordem de PTS,
+                // evitando despejar primeiro todo o vídeo e só depois todo o áudio.
+                val inputToOutput = mutableMapOf<Int, Int>()
+                val usedOutputTracks = mutableSetOf<Int>()
+                for (i in 0 until extractor.trackCount) {
+                    val mime = extractor.getTrackFormat(i).getString(MediaFormat.KEY_MIME) ?: continue
+                    val outputIndex = trackMimes.indices.firstOrNull { trackMimes[it] == mime && it !in usedOutputTracks }
+                        ?: continue
+                    inputToOutput[i] = outputTracks[outputIndex]
+                    usedOutputTracks.add(outputIndex)
                 }
-                timelineOffsetUs += maxOf(segmentDurationUs + 16_667L, declaredSegmentDurationUs)
+
+                inputToOutput.keys.forEach { extractor.selectTrack(it) }
+                extractor.seekTo(0L, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
+
+                var lastVideoSampleTimeUs = -1L
+                while (extractor.sampleTrackIndex >= 0) {
+                    val inputTrack = extractor.sampleTrackIndex
+                    val outputTrack = inputToOutput[inputTrack]
+                    val pts = extractor.sampleTime
+                    buffer.clear()
+                    val size = extractor.readSampleData(buffer, 0)
+                    if (size < 0) break
+                    if (outputTrack != null && pts >= 0L) {
+                        info.set(0, size, pts + timelineOffsetUs, extractor.sampleFlags)
+                        muxer.writeSampleData(outputTrack, buffer, info)
+                        if (inputTrack in inputVideoTracks) lastVideoSampleTimeUs = maxOf(lastVideoSampleTimeUs, pts)
+                    }
+                    if (!extractor.advance()) break
+                }
+
+                // Usa a duração real do frame (inclusive 16,6 ms em 60 FPS)
+                // quando KEY_DURATION não estiver disponível.
+                val observedVideoDurationUs = if (lastVideoSampleTimeUs >= 0L) lastVideoSampleTimeUs + fallbackFrameUs else 0L
+                val segmentDurationUs = maxOf(declaredVideoDurationUs, observedVideoDurationUs)
+                timelineOffsetUs += segmentDurationUs
             }
 
             muxer.stop()
