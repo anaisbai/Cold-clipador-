@@ -717,6 +717,10 @@ class RecorderService : Service() {
                             Toast.LENGTH_LONG
                         ).show()
                         updateNotification("Buffer contínuo • toque em CLIP para salvar")
+                        if (selectedAudioMode == AUDIO_INTERNAL &&
+                            (internalAudioCapture == null || !internalAudioCapture!!.isHealthy())) {
+                            startInternalAudioSafely(outputDirectory)
+                        }
                     }
                 }
             }, "ColdClip-RollingMux").start()
