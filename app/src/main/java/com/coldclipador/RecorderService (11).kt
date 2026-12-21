@@ -49,6 +49,37 @@ class RecorderService : Service() {
     private var thermalListener: PowerManager.OnThermalStatusChangedListener? = null
     private var projectionCallback: MediaProjection.Callback? = null
     private val mainHandler = Handler(Looper.getMainLooper())
+    @Volatile private var appControlCheckRunning = false
+    @Volatile private var appControlPollingEnabled = false
+    private val appControlPoll = object : Runnable {
+        override fun run() {
+            if (!appControlPollingEnabled) return
+            if (appControlCheckRunning) {
+                mainHandler.postDelayed(this, APP_CONTROL_POLL_INTERVAL_MS)
+                return
+            }
+            appControlCheckRunning = true
+            Thread {
+                val active = SupabaseAppControl.isAppActive(this@RecorderService)
+                mainHandler.post {
+                    appControlCheckRunning = false
+                    if (!appControlPollingEnabled) return@post
+                    if (active == false) {
+                        appControlPollingEnabled = false
+                        mainHandler.removeCallbacks(this)
+                        Toast.makeText(
+                            this@RecorderService,
+                            "Cold Clipador desativado pelo painel de controle.",
+                            Toast.LENGTH_LONG
+                        ).show()
+                        stopRecording()
+                    } else {
+                        mainHandler.postDelayed(this, APP_CONTROL_POLL_INTERVAL_MS)
+                    }
+                }
+            }.start()
+        }
+    }
     private var overlayRoot: View? = null
     private var overlayControls: LinearLayout? = null
     private var overlayTimer: TextView? = null
@@ -77,6 +108,9 @@ class RecorderService : Service() {
             ACTION_PAUSE -> pauseRecording()
             ACTION_RESUME -> resumeRecording()
             ACTION_START -> {
+                appControlPollingEnabled = true
+                mainHandler.removeCallbacks(appControlPoll)
+                appControlPoll.run()
                 startForeground(NOTIFICATION_ID, notification("Preparando gravação"))
                 val code = intent.getIntExtra(EXTRA_RESULT_CODE, 0)
                 @Suppress("DEPRECATION")
@@ -819,6 +853,8 @@ class RecorderService : Service() {
     }
 
     private fun stopRecording() {
+        appControlPollingEnabled = false
+        mainHandler.removeCallbacks(appControlPoll)
         timerRunnable?.let { mainHandler.removeCallbacks(it) }
         timerRunnable = null
         try { internalAudioCapture?.stop() } catch (e: Exception) {
@@ -925,5 +961,6 @@ class RecorderService : Service() {
         const val AUDIO_NONE = "none"
         const val AUDIO_INTERNAL = "internal"
         const val NOTIFICATION_ID = 42
+        private const val APP_CONTROL_POLL_INTERVAL_MS = 5_000L
     }
 }
