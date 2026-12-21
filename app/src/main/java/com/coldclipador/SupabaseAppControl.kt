@@ -16,6 +16,8 @@ object SupabaseAppControl {
     private const val PREFS = "supabase_control_cache"
     private const val KEY_STATUS = "last_status"
     private const val KEY_ETAG = "etag"
+    private const val KEY_CHECKED_AT = "checked_at"
+    private const val CACHE_TTL_MS = 3000L
 
     /**
      * true = ativo; false = desativado; null = não foi possível consultar.
@@ -24,6 +26,11 @@ object SupabaseAppControl {
     @Synchronized
     fun isAppActive(context: Context): Boolean? {
         val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val now = System.currentTimeMillis()
+        val checkedAt = prefs.getLong(KEY_CHECKED_AT, 0L)
+        if (prefs.contains(KEY_STATUS) && now >= checkedAt && now - checkedAt < CACHE_TTL_MS) {
+            return prefs.getBoolean(KEY_STATUS, false)
+        }
         var connection: HttpURLConnection? = null
         return try {
             val endpoint = URL(
@@ -44,7 +51,10 @@ object SupabaseAppControl {
 
             when (connection.responseCode) {
                 HttpURLConnection.HTTP_NOT_MODIFIED -> {
-                    if (prefs.contains(KEY_STATUS)) prefs.getBoolean(KEY_STATUS, false) else null
+                    if (prefs.contains(KEY_STATUS)) {
+                        prefs.edit().putLong(KEY_CHECKED_AT, System.currentTimeMillis()).apply()
+                        prefs.getBoolean(KEY_STATUS, false)
+                    } else null
                 }
                 HttpURLConnection.HTTP_OK -> {
                     val body = connection.inputStream.bufferedReader().use { it.readText() }
@@ -56,9 +66,10 @@ object SupabaseAppControl {
                             .equals("active", ignoreCase = true)
                     }
                     val etag = connection.getHeaderField("ETag")
-                    prefs.edit().putBoolean(KEY_STATUS, active).apply {
-                        if (etag.isNullOrBlank()) remove(KEY_ETAG) else putString(KEY_ETAG, etag)
-                    }
+                    prefs.edit().putBoolean(KEY_STATUS, active)
+                        .putLong(KEY_CHECKED_AT, System.currentTimeMillis()).apply {
+                            if (etag.isNullOrBlank()) remove(KEY_ETAG) else putString(KEY_ETAG, etag)
+                        }
                     active
                 }
                 else -> null
