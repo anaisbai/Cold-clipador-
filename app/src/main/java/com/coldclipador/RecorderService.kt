@@ -643,6 +643,11 @@ class RecorderService : Service() {
         if (clipMode != CLIP_30_SECONDS || !isRecordingStarted || recorder == null || isSavingRollingClip) return
         isSavingRollingClip = true
         try {
+            try { recorder?.stop() } catch (_: Exception) { }
+            try { recorder?.release() } catch (_: Exception) { }
+            recorder = null
+            isRecordingStarted = false
+
             val audioEndUs = if (selectedAudioMode == AUDIO_INTERNAL) {
                 internalAudioCapture?.nowUs()
                     ?: throw IllegalStateException("A captura de áudio interno ainda não está pronta.")
@@ -652,11 +657,6 @@ class RecorderService : Service() {
                     internalAudioCapture?.exportRecent(it, 30_000_000L, audioEndUs)
                 }
             } else null
-
-            try { recorder?.stop() } catch (_: Exception) { }
-            try { recorder?.release() } catch (_: Exception) { }
-            recorder = null
-            isRecordingStarted = false
 
             val segments = rollingSegments.filter { it.exists() && it.length() > 0L }.toList()
             val pending = rollingPendingFile
@@ -697,7 +697,7 @@ class RecorderService : Service() {
                             "A captura de áudio interno não gerou dados nos últimos 30 segundos."
                         }
                         android.util.Log.i("ColdClip", "CLIP: áudio do buffer=" + audioTarget.length() + " bytes")
-                        Mp4AudioMuxer.merge(full, audioTarget)
+                        Mp4AudioMuxer.merge(full, audioTarget, 30_000_000L)
                     }
                     Mp4ClipTrimmer.trimLastWindow(full, clip, 30_000_000L)
                     saved = publishToGallery(clip)
