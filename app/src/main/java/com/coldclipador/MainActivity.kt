@@ -161,7 +161,7 @@ class MainActivity : ComponentActivity() {
                         )
                         HorizontalDivider()
                         Text("Otimizações")
-                        SettingSwitch("Economia de bateria (limita a 720p/30 FPS)", lowPower) {
+                        SettingSwitch("Economia de bateria (limita a resolução a 720p e o bitrate a 5 Mbps; mantém o FPS selecionado)", lowPower) {
                             lowPower = it
                             prefs.edit().putBoolean("low_power", it).apply()
                         }
@@ -231,7 +231,7 @@ class MainActivity : ComponentActivity() {
                             Toast.makeText(this@MainActivity, "Tudo parado. Configurações redefinidas.", Toast.LENGTH_SHORT).show()
                         }, modifier = Modifier.fillMaxWidth()) { Text("Parar tudo e liberar novas configurações") }
                         Text(
-                            "Esta versão inclui gravação de tela, microfone, áudio interno em Android 10+, controles flutuantes e recuperação de arquivos legíveis. O áudio interno depende de o aplicativo reproduzido permitir captura. Economia de bateria reduz a gravação para no máximo 720p/30 FPS.",
+                            "Esta versão inclui gravação de tela, microfone, áudio interno em Android 10+, controles flutuantes e recuperação de arquivos legíveis. O áudio interno depende de o aplicativo reproduzido permitir captura. Economia de bateria limita a resolução a 720p e o bitrate a 5 Mbps; o FPS selecionado é mantido quando suportado pelo aparelho.",
                             style = MaterialTheme.typography.bodySmall
                         )
                     }
