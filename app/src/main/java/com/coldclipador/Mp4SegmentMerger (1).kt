@@ -78,13 +78,13 @@ object Mp4SegmentMerger {
                 // A leitura abaixo percorre todas as faixas juntas, em ordem de PTS,
                 // evitando despejar primeiro todo o vídeo e só depois todo o áudio.
                 val inputToOutput = mutableMapOf<Int, Int>()
-                val usedMimes = mutableSetOf<String>()
+                val usedOutputTracks = mutableSetOf<Int>()
                 for (i in 0 until extractor.trackCount) {
                     val mime = extractor.getTrackFormat(i).getString(MediaFormat.KEY_MIME) ?: continue
-                    val outputIndex = trackMimes.indices.firstOrNull { trackMimes[it] == mime && it !in usedMimes }
+                    val outputIndex = trackMimes.indices.firstOrNull { trackMimes[it] == mime && it !in usedOutputTracks }
                         ?: continue
                     inputToOutput[i] = outputTracks[outputIndex]
-                    usedMimes.add(mime)
+                    usedOutputTracks.add(outputIndex)
                 }
 
                 inputToOutput.keys.forEach { extractor.selectTrack(it) }
