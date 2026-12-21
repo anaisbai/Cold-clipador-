@@ -63,20 +63,25 @@ object Mp4SegmentMerger {
                 extractors.add(extractor)
                 extractor.setDataSource(file.absolutePath)
 
-                var declaredSegmentDurationUs = 0L
+                // A linha do tempo entre segmentos deve seguir o vídeo, não o áudio:
+                // a duração AAC pode ultrapassar a do vídeo por causa de padding.
+                var declaredVideoDurationUs = 0L
                 var fallbackFrameUs = 33_333L
+                val inputVideoTracks = mutableSetOf<Int>()
                 for (trackIndex in 0 until extractor.trackCount) {
                     val format = extractor.getTrackFormat(trackIndex)
-                    if (format.getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true &&
-                        format.containsKey(MediaFormat.KEY_FRAME_RATE)) {
-                        val frameRate = runCatching { format.getInteger(MediaFormat.KEY_FRAME_RATE) }.getOrDefault(0)
-                        if (frameRate > 0) fallbackFrameUs = 1_000_000L / frameRate
-                    }
-                    if (format.containsKey(MediaFormat.KEY_DURATION)) {
-                        declaredSegmentDurationUs = maxOf(
-                            declaredSegmentDurationUs,
-                            runCatching { format.getLong(MediaFormat.KEY_DURATION) }.getOrDefault(0L)
-                        )
+                    if (format.getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true) {
+                        inputVideoTracks.add(trackIndex)
+                        if (format.containsKey(MediaFormat.KEY_FRAME_RATE)) {
+                            val frameRate = runCatching { format.getInteger(MediaFormat.KEY_FRAME_RATE) }.getOrDefault(0)
+                            if (frameRate > 0) fallbackFrameUs = 1_000_000L / frameRate
+                        }
+                        if (format.containsKey(MediaFormat.KEY_DURATION)) {
+                            declaredVideoDurationUs = maxOf(
+                                declaredVideoDurationUs,
+                                runCatching { format.getLong(MediaFormat.KEY_DURATION) }.getOrDefault(0L)
+                            )
+                        }
                     }
                 }
 
@@ -96,7 +101,7 @@ object Mp4SegmentMerger {
                 inputToOutput.keys.forEach { extractor.selectTrack(it) }
                 extractor.seekTo(0L, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
 
-                var lastSampleTimeUs = -1L
+                var lastVideoSampleTimeUs = -1L
                 while (extractor.sampleTrackIndex >= 0) {
                     val inputTrack = extractor.sampleTrackIndex
                     val outputTrack = inputToOutput[inputTrack]
@@ -107,15 +112,15 @@ object Mp4SegmentMerger {
                     if (outputTrack != null && pts >= 0L) {
                         info.set(0, size, pts + timelineOffsetUs, extractor.sampleFlags)
                         muxer.writeSampleData(outputTrack, buffer, info)
-                        lastSampleTimeUs = maxOf(lastSampleTimeUs, pts)
+                        if (inputTrack in inputVideoTracks) lastVideoSampleTimeUs = maxOf(lastVideoSampleTimeUs, pts)
                     }
                     if (!extractor.advance()) break
                 }
 
                 // Usa a duração real do frame (inclusive 16,6 ms em 60 FPS)
                 // quando KEY_DURATION não estiver disponível.
-                val observedDurationUs = if (lastSampleTimeUs >= 0L) lastSampleTimeUs + fallbackFrameUs else 0L
-                val segmentDurationUs = maxOf(declaredSegmentDurationUs, observedDurationUs)
+                val observedVideoDurationUs = if (lastVideoSampleTimeUs >= 0L) lastVideoSampleTimeUs + fallbackFrameUs else 0L
+                val segmentDurationUs = maxOf(declaredVideoDurationUs, observedVideoDurationUs)
                 timelineOffsetUs += segmentDurationUs
             }
 
