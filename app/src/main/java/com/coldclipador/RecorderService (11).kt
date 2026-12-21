@@ -49,42 +49,6 @@ class RecorderService : Service() {
     private var thermalListener: PowerManager.OnThermalStatusChangedListener? = null
     private var projectionCallback: MediaProjection.Callback? = null
     private val mainHandler = Handler(Looper.getMainLooper())
-    @Volatile private var appControlCheckRunning = false
-    private var appControlFailureCount = 0
-    @Volatile private var appControlPollingEnabled = false
-    private val appControlPoll = object : Runnable {
-        override fun run() {
-            if (!appControlPollingEnabled) return
-            if (appControlCheckRunning) {
-                mainHandler.postDelayed(this, 30000L)
-                return
-            }
-            appControlCheckRunning = true
-            Thread {
-                val active = SupabaseAppControl.isAppActive(this@RecorderService)
-                mainHandler.post {
-                    appControlCheckRunning = false
-                    if (!appControlPollingEnabled) return@post
-                    if (active == false) {
-                        appControlFailureCount = 0
-                        Toast.makeText(this@RecorderService, "Cold Clipador desativado pelo painel de controle.", Toast.LENGTH_LONG).show()
-                        stopRecording()
-                    } else {
-                        val delay = if (active == true) {
-                            appControlFailureCount = 0
-                            30000L
-                        } else {
-                            appControlFailureCount = (appControlFailureCount + 1).coerceAtMost(5)
-                            minOf(30000L * (1L shl (appControlFailureCount - 1)), 300000L)
-                        }
-                        // Consulta a cada 30 s quando saudável; em falhas, aplica
-                        // backoff progressivo até 5 min para poupar a rede móvel.
-                        mainHandler.postDelayed(this, delay)
-                    }
-                }
-            }.start()
-        }
-    }
     private var overlayRoot: View? = null
     private var overlayControls: LinearLayout? = null
     private var overlayTimer: TextView? = null
@@ -114,9 +78,6 @@ class RecorderService : Service() {
             ACTION_RESUME -> resumeRecording()
             ACTION_START -> {
                 startForeground(NOTIFICATION_ID, notification("Preparando gravação"))
-                appControlPollingEnabled = true
-                mainHandler.removeCallbacks(appControlPoll)
-                appControlPoll.run()
                 val code = intent.getIntExtra(EXTRA_RESULT_CODE, 0)
                 @Suppress("DEPRECATION")
                 val data = intent.getParcelableExtra<Intent>(EXTRA_RESULT_DATA)
@@ -858,8 +819,6 @@ class RecorderService : Service() {
     }
 
     private fun stopRecording() {
-        appControlPollingEnabled = false
-        mainHandler.removeCallbacks(appControlPoll)
         timerRunnable?.let { mainHandler.removeCallbacks(it) }
         timerRunnable = null
         try { internalAudioCapture?.stop() } catch (e: Exception) {
