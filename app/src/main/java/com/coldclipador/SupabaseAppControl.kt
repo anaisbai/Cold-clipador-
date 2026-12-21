@@ -23,8 +23,8 @@ object SupabaseAppControl {
             )
             connection = (endpoint.openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
-                connectTimeout = 7000
-                readTimeout = 7000
+                connectTimeout = 2000
+                readTimeout = 2000
                 setRequestProperty("apikey", PUBLISHABLE_KEY)
                 setRequestProperty("Authorization", "Bearer $PUBLISHABLE_KEY")
                 setRequestProperty("Accept", "application/json")
