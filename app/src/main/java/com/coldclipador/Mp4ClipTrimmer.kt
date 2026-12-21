@@ -37,8 +37,11 @@ object Mp4ClipTrimmer {
             require(durationUs > 0L) { "Não foi possível identificar a duração do vídeo." }
 
             require(endOffsetFromEndUs >= 0L) { "O deslocamento final não pode ser negativo." }
+            require(durationUs >= windowUs + endOffsetFromEndUs) {
+                "O buffer ainda não contém 30 segundos completos até o instante do toque."
+            }
             val requestedEndUs = (durationUs - endOffsetFromEndUs).coerceIn(1L, durationUs)
-            val requestedStartUs = (requestedEndUs - windowUs).coerceAtLeast(0L)
+            val requestedStartUs = requestedEndUs - windowUs
             extractor.selectTrack(videoTrack)
             extractor.seekTo(requestedStartUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
             val clipStartUs = extractor.sampleTime
