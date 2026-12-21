@@ -14,7 +14,7 @@ import java.nio.ByteBuffer
  * pois um MP4 H.264 não pode começar corretamente em qualquer frame.
  */
 object Mp4ClipTrimmer {
-    fun trimLastWindow(source: File, destination: File, windowUs: Long = 30_000_000L) {
+    fun trimLastWindow(source: File, destination: File, windowUs: Long = 30_000_000L, endOffsetFromEndUs: Long = 0L) {
         require(windowUs > 0L) { "A duração do clipe precisa ser positiva." }
         require(source.exists() && source.length() > 0L) { "Arquivo de origem vazio." }
         destination.parentFile?.mkdirs()
@@ -36,7 +36,9 @@ object Mp4ClipTrimmer {
             } else 0L
             require(durationUs > 0L) { "Não foi possível identificar a duração do vídeo." }
 
-            val requestedStartUs = (durationUs - windowUs).coerceAtLeast(0L)
+            require(endOffsetFromEndUs >= 0L) { "O deslocamento final não pode ser negativo." }
+            val requestedEndUs = (durationUs - endOffsetFromEndUs).coerceIn(1L, durationUs)
+            val requestedStartUs = (requestedEndUs - windowUs).coerceAtLeast(0L)
             extractor.selectTrack(videoTrack)
             extractor.seekTo(requestedStartUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
             val clipStartUs = extractor.sampleTime
@@ -68,7 +70,7 @@ object Mp4ClipTrimmer {
                 val outputTrack = trackMap.firstOrNull { it.first == inputTrack }?.second
                     ?: throw IllegalStateException("Faixa sem destino durante o recorte.")
                 val sampleTimeUs = extractor.sampleTime
-                if (sampleTimeUs >= durationUs) break
+                if (sampleTimeUs >= requestedEndUs) break
                 buffer.clear()
                 val sampleSize = extractor.readSampleData(buffer, 0)
                 if (sampleSize < 0) break
