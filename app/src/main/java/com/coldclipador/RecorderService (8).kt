@@ -681,10 +681,10 @@ class RecorderService : Service() {
                 internalAudioCapture?.nowUs()
                     ?: throw IllegalStateException("A captura de áudio interno ainda não está pronta.")
             } else 0L
+            // O recorte/exportação do áudio faz I/O e muxing: nunca executar na thread principal.
+            val audioCaptureForClip = internalAudioCapture
             val audioForClip = if (selectedAudioMode == AUDIO_INTERNAL) {
-                File(outputDirectory ?: filesDir, "coldclip_audio_clip_${System.currentTimeMillis()}.m4a").also {
-                    internalAudioCapture?.exportRecent(it, 30_000_000L, audioEndUs)
-                }
+                File(outputDirectory ?: filesDir, "coldclip_audio_clip_${System.currentTimeMillis()}.m4a")
             } else null
 
             val segments = rollingSegments.filter { it.exists() && it.length() > 0L }.toList()
@@ -718,6 +718,11 @@ class RecorderService : Service() {
                 var errorMessage: String? = null
                 try {
                     check(segments.isNotEmpty()) { "O buffer ainda não tem segmentos gravados." }
+                    if (selectedAudioMode == AUDIO_INTERNAL) {
+                        val audioTarget = audioForClip
+                            ?: throw IllegalStateException("Arquivo temporário de áudio não foi preparado.")
+                        audioCaptureForClip?.exportRecent(audioTarget, 30_000_000L, audioEndUs)
+                    }
                     Mp4SegmentMerger.merge(segments, full)
                     if (selectedAudioMode == AUDIO_INTERNAL) {
                         val audioTarget = audioForClip
