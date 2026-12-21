@@ -647,6 +647,11 @@ class RecorderService : Service() {
                 internalAudioCapture?.nowUs()
                     ?: throw IllegalStateException("A captura de áudio interno ainda não está pronta.")
             } else 0L
+            val audioForClip = if (selectedAudioMode == AUDIO_INTERNAL) {
+                File(outputDirectory ?: filesDir, "coldclip_audio_clip_${System.currentTimeMillis()}.m4a").also {
+                    internalAudioCapture?.exportRecent(it, 30_000_000L, audioEndUs)
+                }
+            } else null
 
             try { recorder?.stop() } catch (_: Exception) { }
             try { recorder?.release() } catch (_: Exception) { }
@@ -654,9 +659,6 @@ class RecorderService : Service() {
             isRecordingStarted = false
 
             val segments = rollingSegments.filter { it.exists() && it.length() > 0L }.toList()
-            val audioForClip = if (selectedAudioMode == AUDIO_INTERNAL) {
-                File(outputDirectory ?: filesDir, "coldclip_audio_clip_${System.currentTimeMillis()}.m4a")
-            } else null
             val pending = rollingPendingFile
             pending?.delete()
             rollingPendingFile = null
@@ -691,7 +693,6 @@ class RecorderService : Service() {
                     if (selectedAudioMode == AUDIO_INTERNAL) {
                         val audioTarget = audioForClip
                             ?: throw IllegalStateException("Arquivo temporário de áudio não foi preparado.")
-                        internalAudioCapture?.exportRecent(audioTarget, 30_000_000L, audioEndUs)
                         check(audioTarget.exists() && audioTarget.length() > 0L) {
                             "A captura de áudio interno não gerou dados nos últimos 30 segundos."
                         }
