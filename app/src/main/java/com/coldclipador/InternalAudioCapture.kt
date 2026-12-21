@@ -20,9 +20,19 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 class InternalAudioCapture(
     private val projection: MediaProjection,
-    private val output: File
+    private val output: File,
+    private val ringWindowMs: Long = 0L
 ) {
+    private class EncodedSample(val data: ByteArray, val ptsUs: Long, val flags: Int)
+
     private val running = AtomicBoolean(false)
+    private val stopped = AtomicBoolean(false)
+    private val ring = java.util.ArrayDeque<EncodedSample>()
+    private val ringLock = Any()
+    @Volatile private var ringFormat: MediaFormat? = null
+    @Volatile private var startNs = 0L
+
+    fun nowUs(): Long = (System.nanoTime() - startNs) / 1000L
     @Volatile private var recorder: AudioRecord? = null
     @Volatile private var encoder: MediaCodec? = null
     private var worker: Thread? = null
@@ -52,50 +62,73 @@ class InternalAudioCapture(
             .setBufferSizeInBytes(maxOf(minBuffer * 2, sampleRate / 2))
             .setAudioPlaybackCaptureConfig(playbackConfig)
             .build()
-        check(audioRecord.state == AudioRecord.STATE_INITIALIZED) {
-            "Não foi possível inicializar a captura de áudio interno."
+        val codec = try {
+            check(audioRecord.state == AudioRecord.STATE_INITIALIZED) {
+                "Não foi possível inicializar a captura de áudio interno."
+            }
+            MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
+        } catch (e: Exception) {
+            try { audioRecord.release() } catch (_: Exception) { }
+            throw e
         }
 
-        val codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
-        val codecFormat = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, sampleRate, 2)
-        codecFormat.setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
-        codecFormat.setInteger(MediaFormat.KEY_BIT_RATE, 128000)
-        codecFormat.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, minBuffer)
-        codec.configure(codecFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+        try {
+            val codecFormat = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, sampleRate, 2)
+            codecFormat.setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
+            codecFormat.setInteger(MediaFormat.KEY_BIT_RATE, 128000)
+            codecFormat.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 16384)
+            codec.configure(codecFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
 
-        recorder = audioRecord
-        encoder = codec
-        output.parentFile?.mkdirs()
-        running.set(true)
-        audioRecord.startRecording()
-        codec.start()
-        worker = Thread({ encodeLoop(audioRecord, codec, sampleRate) }, "ColdClip-InternalAudio").apply {
-            start()
+            recorder = audioRecord
+            encoder = codec
+            if (ringWindowMs <= 0L) output.parentFile?.mkdirs()
+            startNs = System.nanoTime()
+            running.set(true)
+            audioRecord.startRecording()
+            check(audioRecord.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
+                "O Android não iniciou a captura de áudio interno."
+            }
+            codec.start()
+            worker = Thread({ encodeLoop(audioRecord, codec, sampleRate) }, "ColdClip-InternalAudio").apply {
+                start()
+            }
+        } catch (e: Exception) {
+            running.set(false)
+            try { audioRecord.release() } catch (_: Exception) { }
+            try { codec.release() } catch (_: Exception) { }
+            recorder = null
+            encoder = null
+            throw e
         }
     }
 
     private fun encodeLoop(audio: AudioRecord, codec: MediaCodec, sampleRate: Int) {
         val info = MediaCodec.BufferInfo()
         val pcm = ByteArray(8192)
+        val ringMode = ringWindowMs > 0L
         var muxer: MediaMuxer? = null
         var audioTrack = -1
         var muxerStarted = false
         var inputEnded = false
-        var firstSampleNs = System.nanoTime()
         try {
-            muxer = MediaMuxer(output.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            if (!ringMode) {
+                muxer = MediaMuxer(output.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            }
             while (running.get() || !inputEnded) {
                 if (running.get()) {
                     val read = audio.read(pcm, 0, pcm.size)
                     if (read > 0) {
-                        var inputIndex = codec.dequeueInputBuffer(10000)
+                        val inputIndex = codec.dequeueInputBuffer(10000)
                         if (inputIndex >= 0) {
                             val input = codec.getInputBuffer(inputIndex)!!
                             input.clear()
-                            input.put(pcm, 0, read)
-                            val elapsedUs = ((System.nanoTime() - firstSampleNs) / 1000L).coerceAtLeast(0L)
-                            codec.queueInputBuffer(inputIndex, 0, read, elapsedUs, 0)
+                            val n = minOf(read, input.remaining())
+                            input.put(pcm, 0, n)
+                            codec.queueInputBuffer(inputIndex, 0, n, nowUs().coerceAtLeast(0L), 0)
                         }
+                    } else if (read < 0 && !stopped.get()) {
+                        failure = IllegalStateException("Leitura do áudio interno falhou (código $read)")
+                        running.set(false)
                     }
                 } else if (!inputEnded) {
                     val inputIndex = codec.dequeueInputBuffer(10000)
@@ -110,14 +143,28 @@ class InternalAudioCapture(
                     val encoded = codec.getOutputBuffer(outputIndex)
                     if (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0) info.size = 0
                     if (info.size > 0 && encoded != null) {
-                        if (!muxerStarted) {
-                            audioTrack = muxer.addTrack(codec.outputFormat)
-                            muxer.start()
-                            muxerStarted = true
-                        }
                         encoded.position(info.offset)
                         encoded.limit(info.offset + info.size)
-                        muxer.writeSampleData(audioTrack, encoded, info)
+                        if (ringMode) {
+                            if (ringFormat == null) ringFormat = codec.outputFormat
+                            val bytes = ByteArray(info.size)
+                            encoded.get(bytes)
+                            synchronized(ringLock) {
+                                ring.addLast(EncodedSample(bytes, info.presentationTimeUs, info.flags))
+                                val maxUs = ringWindowMs * 1000L
+                                while (ring.size > 1 &&
+                                    ring.peekLast()!!.ptsUs - ring.peekFirst()!!.ptsUs > maxUs) {
+                                    ring.removeFirst()
+                                }
+                            }
+                        } else {
+                            if (!muxerStarted) {
+                                audioTrack = muxer!!.addTrack(codec.outputFormat)
+                                muxer.start()
+                                muxerStarted = true
+                            }
+                            muxer!!.writeSampleData(audioTrack, encoded, info)
+                        }
                     }
                     val eos = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
                     codec.releaseOutputBuffer(outputIndex, false)
@@ -134,8 +181,42 @@ class InternalAudioCapture(
         }
     }
 
+    fun exportRecent(target: File, windowUs: Long, endUs: Long) {
+        check(ringWindowMs > 0L) { "Exportação só existe no modo buffer." }
+        val format = ringFormat
+            ?: throw IllegalStateException("O áudio interno ainda não capturou nada.")
+        val snapshot = synchronized(ringLock) { ring.toList() }
+        val windowStart = endUs - windowUs
+        val selected = snapshot.filter { it.ptsUs in windowStart..endUs }
+        check(selected.isNotEmpty()) {
+            "Sem áudio interno nos últimos segundos (nada tocando ou o app bloqueia a captura)."
+        }
+        target.parentFile?.mkdirs()
+        var muxer: MediaMuxer? = null
+        var started = false
+        try {
+            muxer = MediaMuxer(target.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            val track = muxer.addTrack(format)
+            muxer.start()
+            started = true
+            val info = MediaCodec.BufferInfo()
+            var lastPts = -1L
+            for (sample in selected) {
+                var pts = sample.ptsUs - windowStart
+                if (pts <= lastPts) pts = lastPts + 1
+                lastPts = pts
+                info.set(0, sample.data.size, pts, sample.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME)
+                muxer.writeSampleData(track, ByteBuffer.wrap(sample.data), info)
+            }
+        } finally {
+            try { if (started) muxer?.stop() } catch (_: Exception) { }
+            try { muxer?.release() } catch (_: Exception) { }
+        }
+    }
+
     fun stop() {
-        if (!running.getAndSet(false)) return
+        if (!stopped.compareAndSet(false, true)) return
+        running.set(false)
         try { recorder?.stop() } catch (_: Exception) { }
         try { worker?.join(3000) } catch (_: InterruptedException) { Thread.currentThread().interrupt() }
         try { encoder?.stop() } catch (_: Exception) { }
