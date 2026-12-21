@@ -50,26 +50,36 @@ class RecorderService : Service() {
     private var projectionCallback: MediaProjection.Callback? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     @Volatile private var appControlCheckRunning = false
+    private var appControlFailureCount = 0
     @Volatile private var appControlPollingEnabled = false
     private val appControlPoll = object : Runnable {
         override fun run() {
             if (!appControlPollingEnabled) return
             if (appControlCheckRunning) {
-                mainHandler.postDelayed(this, 1000L)
+                mainHandler.postDelayed(this, 5000L)
                 return
             }
             appControlCheckRunning = true
             Thread {
-                val active = SupabaseAppControl.isAppActive()
+                val active = SupabaseAppControl.isAppActive(this@RecorderService)
                 mainHandler.post {
                     appControlCheckRunning = false
                     if (!appControlPollingEnabled) return@post
                     if (active == false) {
+                        appControlFailureCount = 0
                         Toast.makeText(this@RecorderService, "Cold Clipador desativado pelo painel de controle.", Toast.LENGTH_LONG).show()
                         stopRecording()
                     } else {
-                        // Uma falha de rede aguarda o próximo ciclo, sem tentativas em sequência.
-                        mainHandler.postDelayed(this, 5000L)
+                        val delay = if (active == true) {
+                            appControlFailureCount = 0
+                            5000L
+                        } else {
+                            appControlFailureCount = (appControlFailureCount + 1).coerceAtMost(4)
+                            minOf(5000L * (1L shl (appControlFailureCount - 1)), 60000L)
+                        }
+                        // Mantém 5 s quando saudável; em falhas, aumenta o intervalo
+                        // até 60 s para não martelar uma conexão instável.
+                        mainHandler.postDelayed(this, delay)
                     }
                 }
             }.start()
