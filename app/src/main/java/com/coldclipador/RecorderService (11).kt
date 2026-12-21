@@ -147,11 +147,9 @@ class RecorderService : Service() {
             val showThermalWarnings = config.getBooleanExtra(EXTRA_TEMP_WARNING, true)
             recoveryEnabled = config.getBooleanExtra(EXTRA_RECOVERY, true)
             val effectiveHeight = if (lowPower) minOf(requestedHeight, 720) else requestedHeight
-            // O buffer de clipes prioriza estabilidade: 60 FPS no modo contínuo
-            // aumenta a carga do encoder e pode causar quadros perdidos em aparelhos móveis.
-            val effectiveFps = if (clipMode == CLIP_30_SECONDS) {
-                minOf(requestedFps, 30)
-            } else if (lowPower) minOf(requestedFps, 30) else requestedFps
+            // Mantém a taxa de quadros solicitada também no modo CLIP.
+            // O seletor usa 60 FPS quando o encoder do aparelho declarar suporte.
+            val effectiveFps = if (lowPower) minOf(requestedFps, 30) else requestedFps
             val effectiveBitrate = if (clipMode == CLIP_30_SECONDS || lowPower) {
                 minOf(requestedBitrate, 5)
             } else requestedBitrate
@@ -160,9 +158,6 @@ class RecorderService : Service() {
             val longSide = maxOf(metrics.widthPixels, metrics.heightPixels)
             val shortSide = minOf(metrics.widthPixels, metrics.heightPixels)
             val (width, height, supportedFps) = pickVideoConfig(longSide, shortSide, effectiveHeight, effectiveFps)
-            if (clipMode == CLIP_30_SECONDS && requestedFps > 30) {
-                Toast.makeText(this, "Modo CLIP otimizado para 30 FPS para reduzir falhas na gravação.", Toast.LENGTH_LONG).show()
-            }
             if (height < effectiveHeight || supportedFps < effectiveFps) {
                 Toast.makeText(this, "Seu aparelho não suporta essa opção. Gravando em ${width}x$height a $supportedFps FPS.", Toast.LENGTH_LONG).show()
             }
