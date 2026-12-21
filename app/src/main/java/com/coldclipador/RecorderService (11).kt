@@ -147,9 +147,9 @@ class RecorderService : Service() {
             val showThermalWarnings = config.getBooleanExtra(EXTRA_TEMP_WARNING, true)
             recoveryEnabled = config.getBooleanExtra(EXTRA_RECOVERY, true)
             val effectiveHeight = if (lowPower) minOf(requestedHeight, 720) else requestedHeight
-            // Mantém a taxa de quadros solicitada também no modo CLIP.
-            // O seletor usa 60 FPS quando o encoder do aparelho declarar suporte.
-            val effectiveFps = if (lowPower) minOf(requestedFps, 30) else requestedFps
+            // Preserva a taxa de quadros escolhida pelo usuário também no modo CLIP,
+            // inclusive com economia de energia; o encoder informa o máximo suportado.
+            val effectiveFps = requestedFps
             val effectiveBitrate = if (clipMode == CLIP_30_SECONDS || lowPower) {
                 minOf(requestedBitrate, 5)
             } else requestedBitrate
