@@ -104,10 +104,11 @@ class InternalAudioCapture(
     }
 
     private fun encodeLoop(audio: AudioRecord, codec: MediaCodec, sampleRate: Int) {
-        android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_AUDIO)
+        android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_AUDIO)
         var framesQueued = 0L
         val info = MediaCodec.BufferInfo()
         val pcm = ByteArray(8192)
+        val silence = ByteArray(8192)
         val ringMode = ringWindowMs > 0L
         var muxer: MediaMuxer? = null
         var audioTrack = -1
@@ -132,7 +133,6 @@ class InternalAudioCapture(
                             framesQueued += n / 4
                         }
                         // se o áudio atrasou mais de 200 ms, preenche com silêncio
-                        val silence = ByteArray(8192)
                         var guard = 0
                         while (guard++ < 8 &&
                             nowUs() - framesQueued * 1_000_000L / sampleRate > 200_000L) {
