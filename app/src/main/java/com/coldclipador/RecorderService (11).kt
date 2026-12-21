@@ -781,15 +781,17 @@ class RecorderService : Service() {
                 try {
                     check(segments.sumOf { it.length() } > 0L) { "O buffer ainda não tem segmentos gravados." }
                     Mp4SegmentMerger.merge(segments, full)
+                    val afterTapUs = ((boundaryElapsedMs - request.clickElapsedMs).coerceAtLeast(0L)) * 1_000L
                     if (selectedAudioMode == AUDIO_INTERNAL) {
                         val audioTarget = request.audioFile
                             ?: throw IllegalStateException("Arquivo temporário de áudio não foi preparado.")
                         check(audioTarget.exists() && audioTarget.length() > 0L) {
                             "A captura de áudio interno não gerou dados nos últimos 30 segundos."
                         }
-                        Mp4AudioMuxer.merge(full, audioTarget, 30_000_000L)
+                        // O áudio exportado termina no toque; desloca-o para o mesmo
+                        // intervalo de vídeo, que termina antes da borda de rotação.
+                        Mp4AudioMuxer.merge(full, audioTarget, 30_000_000L + afterTapUs)
                     }
-                    val afterTapUs = ((boundaryElapsedMs - request.clickElapsedMs).coerceAtLeast(0L)) * 1_000L
                     Mp4ClipTrimmer.trimLastWindow(full, clip, 30_000_000L, afterTapUs)
                     saved = publishToGallery(clip)
                     if (!saved) errorMessage = "Não foi possível salvar o clipe na galeria."
