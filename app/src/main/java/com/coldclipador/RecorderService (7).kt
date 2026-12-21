@@ -113,10 +113,12 @@ class RecorderService : Service() {
             val effectiveFps = if (lowPower) minOf(requestedFps, 30) else requestedFps
             val effectiveBitrate = if (lowPower) minOf(requestedBitrate, 5) else requestedBitrate
 
-            // 720p/1080p se referem ao lado MENOR da tela (vale em pé e deitado)
-            val scale = effectiveHeight.toFloat() / minOf(metrics.widthPixels, metrics.heightPixels).toFloat()
-            val width = ((metrics.widthPixels * scale).toInt() / 2) * 2
-            val height = ((metrics.heightPixels * scale).toInt() / 2) * 2
+            // Sempre grava em paisagem; 720p/1080p é o lado menor
+            val longSide = maxOf(metrics.widthPixels, metrics.heightPixels)
+            val shortSide = minOf(metrics.widthPixels, metrics.heightPixels)
+            val scale = effectiveHeight.toFloat() / shortSide
+            val width = ((longSide * scale).toInt() / 2) * 2
+            val height = ((shortSide * scale).toInt() / 2) * 2
 
             val outputDir = getExternalFilesDir("Recordings") ?: filesDir
             outputDirectory = outputDir
