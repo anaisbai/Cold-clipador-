@@ -37,7 +37,6 @@ object SupabaseAppControl {
                 setRequestProperty("apikey", PUBLISHABLE_KEY)
                 setRequestProperty("Authorization", "Bearer $PUBLISHABLE_KEY")
                 setRequestProperty("Accept", "application/json")
-                setRequestProperty("Accept-Encoding", "gzip")
                 prefs.getString(KEY_ETAG, null)?.takeIf { it.isNotBlank() }?.let {
                     setRequestProperty("If-None-Match", it)
                 }
@@ -56,9 +55,9 @@ object SupabaseAppControl {
                         rows.getJSONObject(0).optString("status")
                             .equals("active", ignoreCase = true)
                     }
-                    prefs.edit().putBoolean(KEY_STATUS, active).apply()
-                    connection.getHeaderField("ETag")?.takeIf { it.isNotBlank() }?.let {
-                        prefs.edit().putString(KEY_ETAG, it).apply()
+                    val etag = connection.getHeaderField("ETag")
+                    prefs.edit().putBoolean(KEY_STATUS, active).apply {
+                        if (etag.isNullOrBlank()) remove(KEY_ETAG) else putString(KEY_ETAG, etag)
                     }
                     active
                 }
