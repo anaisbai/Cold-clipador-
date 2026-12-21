@@ -74,7 +74,7 @@ class RecorderService : Service() {
                             appControlFailureCount = 0
                             5000L
                         } else {
-                            appControlFailureCount = (appControlFailureCount + 1).coerceAtMost(4)
+                            appControlFailureCount = (appControlFailureCount + 1).coerceAtMost(5)
                             minOf(5000L * (1L shl (appControlFailureCount - 1)), 60000L)
                         }
                         // Mantém 5 s quando saudável; em falhas, aumenta o intervalo
