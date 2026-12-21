@@ -148,10 +148,7 @@ class RecorderService : Service() {
                 recorder?.start()
                 isRecordingStarted = true
                 recordingStartedAt = SystemClock.elapsedRealtime()
-                if (audioMode == AUDIO_INTERNAL) {
-                    internalAudioFile = File(outputDir, "coldclip_audio_${System.currentTimeMillis()}.m4a")
-                    internalAudioCapture = InternalAudioCapture(projection!!, internalAudioFile!!).also { it.start() }
-                }
+                if (audioMode == AUDIO_INTERNAL) startInternalAudioSafely(outputDir)
             }
             // Attach the floating control after capture has started. Some devices
             // need more time before WindowManager accepts an application overlay.
@@ -646,23 +643,25 @@ class RecorderService : Service() {
         if (clipMode != CLIP_30_SECONDS || !isRecordingStarted || recorder == null || isSavingRollingClip) return
         isSavingRollingClip = true
         try {
-            try { internalAudioCapture?.stop() } catch (e: Exception) {
-                android.util.Log.e("ColdClip", "Falha ao finalizar captura de áudio interno (CLIP)", e)
-            }
-            internalAudioCapture = null
-            android.util.Log.i("ColdClip", "CLIP: arquivo de áudio=" + (internalAudioFile?.length() ?: 0L) + " bytes")
+            val audioEndUs = if (selectedAudioMode == AUDIO_INTERNAL) {
+                internalAudioCapture?.nowUs()
+                    ?: throw IllegalStateException("A captura de áudio interno ainda não está pronta.")
+            } else 0L
+
             try { recorder?.stop() } catch (_: Exception) { }
             try { recorder?.release() } catch (_: Exception) { }
             recorder = null
             isRecordingStarted = false
 
             val segments = rollingSegments.filter { it.exists() && it.length() > 0L }.toList()
-            val audioForClip = internalAudioFile
+            val audioForClip = if (selectedAudioMode == AUDIO_INTERNAL) {
+                File(outputDirectory ?: filesDir, "coldclip_audio_clip_${System.currentTimeMillis()}.m4a")
+            } else null
             val pending = rollingPendingFile
             pending?.delete()
             rollingPendingFile = null
 
-            // Reinicia a captura primeiro; a montagem pesada acontece em outra thread.
+            // Reinicia o vídeo; a captura de áudio permanece ativa no buffer circular.
             val nextFile = File(outputDirectory ?: filesDir, "coldclip_${System.currentTimeMillis()}.mp4")
             val nextRecorder = createPreparedRecorder(nextFile, rolling = true)
             configureRollingRecorder(nextRecorder, nextFile)
@@ -675,7 +674,6 @@ class RecorderService : Service() {
             rollingSegments.clear()
             rollingSegments.add(nextFile)
             internalAudioFile = null
-            startInternalAudioSafely(nextFile.parentFile)
             overlayTimer?.text = "00:00"
             updateNotification("Buffer contínuo • preparando clipe")
             getSharedPreferences("recording", MODE_PRIVATE).edit()
@@ -691,11 +689,14 @@ class RecorderService : Service() {
                     check(segments.isNotEmpty()) { "O buffer ainda não tem segmentos gravados." }
                     Mp4SegmentMerger.merge(segments, full)
                     if (selectedAudioMode == AUDIO_INTERNAL) {
-                        check(audioForClip != null && audioForClip.exists() && audioForClip.length() > 0L) {
-                            "A captura de áudio interno não gerou dados (arquivo vazio ou ausente)."
+                        val audioTarget = audioForClip
+                            ?: throw IllegalStateException("Arquivo temporário de áudio não foi preparado.")
+                        internalAudioCapture?.exportRecent(audioTarget, 30_000_000L, audioEndUs)
+                        check(audioTarget.exists() && audioTarget.length() > 0L) {
+                            "A captura de áudio interno não gerou dados nos últimos 30 segundos."
                         }
-                        android.util.Log.i("ColdClip", "CLIP: merge com áudio de " + audioForClip!!.length() + " bytes")
-                        Mp4AudioMuxer.merge(full, audioForClip!!)
+                        android.util.Log.i("ColdClip", "CLIP: áudio do buffer=" + audioTarget.length() + " bytes")
+                        Mp4AudioMuxer.merge(full, audioTarget)
                     }
                     Mp4ClipTrimmer.trimLastWindow(full, clip, 30_000_000L)
                     saved = publishToGallery(clip)
@@ -727,12 +728,15 @@ class RecorderService : Service() {
     }
 
 
-
     private fun startInternalAudioSafely(dir: File?, attempt: Int = 1) {
         if (selectedAudioMode != AUDIO_INTERNAL || projection == null || !isRecordingStarted) return
         val file = File(dir ?: filesDir, "coldclip_audio_${System.currentTimeMillis()}.m4a")
         try {
-            val capture = InternalAudioCapture(projection!!, file)
+            val capture = InternalAudioCapture(
+                projection!!,
+                file,
+                if (clipMode == CLIP_30_SECONDS) 35_000L else 0L
+            )
             capture.start()
             internalAudioFile = file
             internalAudioCapture = capture
