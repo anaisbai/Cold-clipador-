@@ -56,7 +56,7 @@ class RecorderService : Service() {
         override fun run() {
             if (!appControlPollingEnabled) return
             if (appControlCheckRunning) {
-                mainHandler.postDelayed(this, 5000L)
+                mainHandler.postDelayed(this, 30000L)
                 return
             }
             appControlCheckRunning = true
@@ -72,13 +72,13 @@ class RecorderService : Service() {
                     } else {
                         val delay = if (active == true) {
                             appControlFailureCount = 0
-                            5000L
+                            30000L
                         } else {
                             appControlFailureCount = (appControlFailureCount + 1).coerceAtMost(5)
-                            minOf(5000L * (1L shl (appControlFailureCount - 1)), 60000L)
+                            minOf(30000L * (1L shl (appControlFailureCount - 1)), 300000L)
                         }
-                        // Mantém 5 s quando saudável; em falhas, aumenta o intervalo
-                        // até 60 s para não martelar uma conexão instável.
+                        // Consulta a cada 30 s quando saudável; em falhas, aplica
+                        // backoff progressivo até 5 min para poupar a rede móvel.
                         mainHandler.postDelayed(this, delay)
                     }
                 }
