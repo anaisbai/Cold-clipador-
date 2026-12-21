@@ -280,7 +280,7 @@ class MainActivity : ComponentActivity() {
         checkingAppControl = true
         Toast.makeText(this, "Verificando autorização do Cold Clipador...", Toast.LENGTH_SHORT).show()
         Thread {
-            val active = SupabaseAppControl.isAppActive()
+            val active = SupabaseAppControl.isAppActive(this@MainActivity)
             runOnUiThread {
                 checkingAppControl = false
                 when (active) {
