@@ -28,13 +28,12 @@ object Mp4ClipTrimmer {
                     ?.startsWith("video/") == true
             } ?: throw IllegalStateException("O arquivo não contém vídeo.")
 
-            var durationUs = 0L
-            for (index in 0 until extractor.trackCount) {
-                val format = extractor.getTrackFormat(index)
-                if (format.containsKey(MediaFormat.KEY_DURATION)) {
-                    durationUs = maxOf(durationUs, format.getLong(MediaFormat.KEY_DURATION))
-                }
-            }
+            // A duração do clipe deve vir da faixa de vídeo. A faixa AAC pode
+            // terminar alguns milissegundos depois por padding do encoder.
+            val videoFormat = extractor.getTrackFormat(videoTrack)
+            val durationUs = if (videoFormat.containsKey(MediaFormat.KEY_DURATION)) {
+                runCatching { videoFormat.getLong(MediaFormat.KEY_DURATION) }.getOrDefault(0L)
+            } else 0L
             require(durationUs > 0L) { "Não foi possível identificar a duração do vídeo." }
 
             val requestedStartUs = (durationUs - windowUs).coerceAtLeast(0L)
