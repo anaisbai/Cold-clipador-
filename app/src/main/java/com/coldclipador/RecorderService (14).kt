@@ -48,6 +48,29 @@ class RecorderService : Service() {
     private var thermalListener: PowerManager.OnThermalStatusChangedListener? = null
     private var projectionCallback: MediaProjection.Callback? = null
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val supabaseExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private val supabaseMonitor = object : Runnable {
+        override fun run() {
+            if (projection == null) return
+            supabaseExecutor.execute {
+                val active = SupabaseAppControl.isAppActive(this@RecorderService)
+                mainHandler.post {
+                    if (active != true) {
+                        android.util.Log.w("ColdClip", "Controle Supabase indisponível ou Inactive; encerrando gravador.")
+                        Toast.makeText(this@RecorderService, "Gravador desativado pelo Supabase.", Toast.LENGTH_LONG).show()
+                        stopRecording()
+                    } else if (projection != null) {
+                        mainHandler.postDelayed(this, 5_000L)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun startSupabaseMonitoring() {
+        mainHandler.removeCallbacks(supabaseMonitor)
+        mainHandler.post(supabaseMonitor)
+    }
     private var overlayRoot: View? = null
     private var overlayControls: LinearLayout? = null
     private var overlayTimer: TextView? = null
@@ -173,6 +196,7 @@ class RecorderService : Service() {
             }
             if (showThermalWarnings) monitorThermalState()
             updateNotification(if (clipMode == CLIP_30_SECONDS) "Buffer contínuo • toque em CLIP para salvar os últimos 30 s" else "Pronto • toque em REC para começar")
+            startSupabaseMonitoring()
         } catch (error: Exception) {
             android.util.Log.e("ColdClip", "Falha ao iniciar captura", error)
             val detail = error.message ?: error.javaClass.simpleName
@@ -792,6 +816,7 @@ class RecorderService : Service() {
     }
 
     private fun stopRecording() {
+        mainHandler.removeCallbacks(supabaseMonitor)
         timerRunnable?.let { mainHandler.removeCallbacks(it) }
         timerRunnable = null
         try { internalAudioCapture?.stop() } catch (e: Exception) {
@@ -871,6 +896,7 @@ class RecorderService : Service() {
 
     override fun onDestroy() {
         if (recorder != null) stopRecording()
+        supabaseExecutor.shutdownNow()
         super.onDestroy()
     }
 
