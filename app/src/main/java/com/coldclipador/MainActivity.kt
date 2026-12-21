@@ -273,14 +273,39 @@ class MainActivity : ComponentActivity() {
         Toast.makeText(this, if (recovered) "Uma gravação interrompida foi recuperada na galeria." else "Uma gravação foi interrompida. O arquivo temporário foi preservado, mas pode estar incompleto.", Toast.LENGTH_LONG).show()
     }
 
-    // A captura é local: não depende de internet nem consulta o Supabase.
+    private var checkingAppControl = false
+
+    // Verifica o controle remoto antes de iniciar a captura.
     private fun startCaptureWithPermissions() {
-        if (requestedAudio != RecorderService.AUDIO_NONE &&
-            checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-        } else {
-            requestOverlayPermission()
-        }
+        if (checkingAppControl) return
+        checkingAppControl = true
+        Toast.makeText(this, "Verificando autorização do Cold Clipador...", Toast.LENGTH_SHORT).show()
+        Thread {
+            val active = SupabaseAppControl.isAppActive(this@MainActivity)
+            runOnUiThread {
+                checkingAppControl = false
+                when (active) {
+                    true -> {
+                        if (requestedAudio != RecorderService.AUDIO_NONE &&
+                            checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        } else {
+                            requestOverlayPermission()
+                        }
+                    }
+                    false -> Toast.makeText(
+                        this,
+                        "Cold Clipador desativado pelo painel de controle.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                    null -> Toast.makeText(
+                        this,
+                        "Não foi possível verificar o painel. Confira sua internet e tente novamente.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+        }.start()
     }
 
     private fun requestOverlayPermission() {
