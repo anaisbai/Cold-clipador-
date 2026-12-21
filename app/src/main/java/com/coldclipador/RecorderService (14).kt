@@ -108,10 +108,10 @@ class RecorderService : Service() {
                 }
                 android.util.Log.i("ColdClip", "Iniciando captura de áudio interno; SDK=${Build.VERSION.SDK_INT}")
             }
-            val showThermalWarnings = config.getBooleanExtra(EXTRA_TEMP_WARNING, true)
+                        val showThermalWarnings = config.getBooleanExtra(EXTRA_TEMP_WARNING, true)
             recoveryEnabled = config.getBooleanExtra(EXTRA_RECOVERY, true)
             val effectiveHeight = if (lowPower) minOf(requestedHeight, 720) else requestedHeight
-            val effectiveFps = if (lowPower) minOf(requestedFps, 30) else requestedFps
+            val effectiveFps = requestedFps
             val effectiveBitrate = if (lowPower) minOf(requestedBitrate, 5) else requestedBitrate
 
             // Sempre grava em paisagem; 720p/1080p é o lado menor
