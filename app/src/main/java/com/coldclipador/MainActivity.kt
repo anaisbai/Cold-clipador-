@@ -126,17 +126,15 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                         Text("Escolha o Bitrate de vídeo", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = Color(0xFFB54CFF))
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                            (4..8).forEach { value ->
-                                NeonChoiceCard(
-                                    title = "$value",
-                                    subtitle = "Mbps",
-                                    selected = bitrate == value,
-                                    modifier = Modifier.weight(1f),
-                                    compact = true
-                                ) { bitrate = value; prefs.edit().putInt("bitrate", value).apply() }
-                            }
-                        }
+                        Text("$bitrate Mbps", style = MaterialTheme.typography.titleMedium, color = Color(0xFFB54CFF))
+                        Slider(
+                            value = bitrate.toFloat(),
+                            onValueChange = { bitrate = it.toInt() },
+                            onValueChangeFinished = { prefs.edit().putInt("bitrate", bitrate).apply() },
+                            valueRange = 4f..100f,
+                            steps = 95
+                        )
+                        Text("Faixa disponível: 4 a 100 Mbps", style = MaterialTheme.typography.bodySmall)
                         Text("Modo de clipagem")
                         Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                             RadioButton(selected = clipMode == RecorderService.CLIP_30_SECONDS, onClick = {
