@@ -92,25 +92,45 @@ class ScreenRecorder(
             format.setInteger(MediaFormat.KEY_FRAME_RATE, fps)
             format.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
             format.setInteger("max-bframes", 0)
-            // Escolhe explicitamente um encoder que declare suportar esta resolução e FPS.
-            // createEncoderByType() podia selecionar outro encoder H.264, limitado a 30 FPS,
-            // mesmo quando outro codec do aparelho suportava 60 FPS.
-            val compatibleEncoder = android.media.MediaCodecList(android.media.MediaCodecList.REGULAR_CODECS)
-                .codecInfos.firstOrNull { info ->
+            // Tenta todos os encoders H.264 que declaram suportar o tamanho/FPS.
+            // Alguns aparelhos anunciam suporte mas falham no configure(); nesse caso
+            // seguimos para o próximo encoder em vez de encerrar a gravação imediatamente.
+            val candidates = android.media.MediaCodecList(android.media.MediaCodecList.REGULAR_CODECS)
+                .codecInfos.filter { info ->
                     info.isEncoder && info.supportedTypes.any { it.equals(MediaFormat.MIMETYPE_VIDEO_AVC, true) } &&
                         try {
                             info.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC)
                                 .videoCapabilities.areSizeAndRateSupported(width, height, fps.toDouble())
                         } catch (_: Exception) { false }
-                } ?: throw IllegalStateException("Nenhum encoder H.264 suporta ${width}x${height} a ${fps} FPS.")
-            videoCodec = MediaCodec.createByCodecName(compatibleEncoder.name)
-            val caps = videoCodec.codecInfo.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC).encoderCapabilities
-            if (caps.isBitrateModeSupported(MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR)) {
-                format.setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR)
+                }
+            var configured = false
+            var lastEncoderError: Exception? = null
+            for (candidateInfo in candidates) {
+                var candidate: MediaCodec? = null
+                try {
+                    candidate = MediaCodec.createByCodecName(candidateInfo.name)
+                    val caps = candidateInfo.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC).encoderCapabilities
+                    if (caps.isBitrateModeSupported(MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR)) {
+                        format.setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR)
+                    }
+                    candidate.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                    val input = candidate.createInputSurface()
+                    candidate.start()
+                    videoCodec = candidate
+                    encoderSurface = input
+                    configured = true
+                    android.util.Log.i("ColdClip", "Encoder H.264 selecionado: ${candidateInfo.name}")
+                    break
+                } catch (e: Exception) {
+                    lastEncoderError = e
+                    try { candidate?.stop() } catch (_: Exception) { }
+                    try { candidate?.release() } catch (_: Exception) { }
+                    android.util.Log.w("ColdClip", "Encoder ${candidateInfo.name} recusou ${width}x${height}@${fps}: ${e.message}")
+                }
             }
-            videoCodec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-            encoderSurface = videoCodec.createInputSurface()
-            videoCodec.start()
+            check(configured) {
+                "Nenhum encoder H.264 conseguiu iniciar ${width}x${height} a ${fps} FPS. ${lastEncoderError?.message ?: ""}"
+            }
             if (withMic) prepareMic()
             glThread = Thread({ renderLoop() }, "ColdClip-GL").apply { start() }
             check(ready.await(3, TimeUnit.SECONDS)) { "O vídeo demorou demais para iniciar." }
