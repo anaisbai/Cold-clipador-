@@ -26,6 +26,10 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -99,24 +103,40 @@ class MainActivity : ComponentActivity() {
                     Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                         Text("COLD-CLIPADOR", style = MaterialTheme.typography.headlineMedium)
                         Text("Gravador de tela • desenvolvimento")
-                        Text("Resolução")
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Escolha a Resolução", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = Color(0xFFB54CFF))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                             listOf("480p", "720p", "1080p").forEach { option ->
-                                FilterChip(
+                                NeonChoiceCard(
+                                    title = option,
+                                    subtitle = when (option) { "480p" -> "Básica"; "720p" -> "Equilibrada"; else -> "Máxima qualidade" },
                                     selected = resolution == option,
-                                    onClick = { resolution = option; prefs.edit().putString("resolution", option).apply() },
-                                    label = { Text(option) }
-                                )
+                                    modifier = Modifier.weight(1f)
+                                ) { resolution = option; prefs.edit().putString("resolution", option).apply() }
                             }
                         }
-                        Text("Taxa de quadros")
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Escolha os FPS", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = Color(0xFFB54CFF))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                             listOf(30, 60).forEach { value ->
-                                FilterChip(selected = fps == value, onClick = { fps = value; prefs.edit().putInt("fps", value).apply() }, label = { Text("$value FPS") })
+                                NeonChoiceCard(
+                                    title = "$value FPS",
+                                    subtitle = if (value == 30) "Menor consumo" else "Mais fluidez",
+                                    selected = fps == value,
+                                    modifier = Modifier.weight(1f)
+                                ) { fps = value; prefs.edit().putInt("fps", value).apply() }
                             }
                         }
-                        Text("Bitrate: $bitrate Mbps")
-                        Slider(value = bitrate.toFloat(), onValueChange = { bitrate = it.toInt().coerceIn(4, 8); prefs.edit().putInt("bitrate", bitrate).apply() }, valueRange = 4f..8f, steps = 3)
+                        Text("Escolha o Bitrate de vídeo", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = Color(0xFFB54CFF))
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                            (4..8).forEach { value ->
+                                NeonChoiceCard(
+                                    title = "$value",
+                                    subtitle = "Mbps",
+                                    selected = bitrate == value,
+                                    modifier = Modifier.weight(1f),
+                                    compact = true
+                                ) { bitrate = value; prefs.edit().putInt("bitrate", value).apply() }
+                            }
+                        }
                         Text("Modo de clipagem")
                         Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                             RadioButton(selected = clipMode == RecorderService.CLIP_30_SECONDS, onClick = {
@@ -342,6 +362,40 @@ class MainActivity : ComponentActivity() {
             else "H.264 disponível para a resolução e FPS selecionados"
         } catch (_: Exception) {
             "Não foi possível consultar o codec H.264"
+        }
+    }
+}
+
+
+@Composable
+private fun NeonChoiceCard(
+    title: String,
+    subtitle: String,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    compact: Boolean = false,
+    onClick: () -> Unit
+) {
+    val purple = Color(0xFFB026FF)
+    Surface(
+        onClick = onClick,
+        modifier = modifier,
+        shape = RoundedCornerShape(16.dp),
+        color = if (selected) Color(0xFF210039) else Color(0xFF11101B),
+        border = BorderStroke(if (selected) 2.dp else 1.dp, if (selected) purple else Color(0xFF625A78)),
+        shadowElevation = if (selected) 8.dp else 1.dp
+    ) {
+        Column(
+            modifier = Modifier.padding(if (compact) 8.dp else 12.dp),
+            horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Text(title, color = if (selected) Color(0xFFD76BFF) else Color.White,
+                fontWeight = FontWeight.ExtraBold,
+                style = if (compact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge)
+            Text(subtitle, color = if (selected) Color(0xFFE5B8FF) else Color(0xFFB8B1C9),
+                style = MaterialTheme.typography.labelSmall)
+            if (selected) Text("✓ Selecionado", color = Color(0xFFD76BFF), style = MaterialTheme.typography.labelSmall)
         }
     }
 }
