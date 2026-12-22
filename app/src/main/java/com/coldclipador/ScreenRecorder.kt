@@ -410,7 +410,14 @@ class ScreenRecorder(
         }
         val isKey = sample.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0
         val provider = nextFile
-        if (maxFileBytes > 0L && isKey && provider != null && fileBytes >= maxFileBytes) {
+        // A rotação é também limitada por tempo: em cenas estáticas o arquivo
+        // pode ficar pequeno demais para atingir maxFileBytes, deixando o buffer
+        // com menos de 30 segundos. Girar a cada ~5 s mantém pelo menos 35 s
+        // disponíveis nos oito segmentos, independentemente da complexidade da imagem.
+        val segmentAgeUs = if (fileStartUs >= 0L) sample.ptsUs - fileStartUs else 0L
+        val reachedByteLimit = maxFileBytes > 0L && fileBytes >= maxFileBytes
+        val reachedTimeLimit = maxFileBytes > 0L && segmentAgeUs >= 5_000_000L
+        if (isKey && provider != null && (reachedByteLimit || reachedTimeLimit)) {
             closeMuxer()
             file = provider()
             openMuxer(videoFormat!!, sample.ptsUs)
