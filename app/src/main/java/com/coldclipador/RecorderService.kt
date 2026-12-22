@@ -134,8 +134,8 @@ class RecorderService : Service() {
                         val showThermalWarnings = config.getBooleanExtra(EXTRA_TEMP_WARNING, true)
             recoveryEnabled = config.getBooleanExtra(EXTRA_RECOVERY, true)
             val effectiveHeight = if (lowPower) minOf(requestedHeight, 720) else requestedHeight
-            val effectiveFps = 60
-            val effectiveBitrate = 10
+            val effectiveFps = if (lowPower) minOf(requestedFps, 30) else requestedFps
+            val effectiveBitrate = requestedBitrate.coerceIn(4, 100)
 
             // Sempre grava em paisagem; 720p/1080p é o lado menor
             val longSide = maxOf(metrics.widthPixels, metrics.heightPixels)
@@ -576,7 +576,7 @@ class RecorderService : Service() {
         val result = ScreenRecorder(
             videoWidth, videoHeight, videoFps, videoBitrate,
             selectedAudioMode == AUDIO_MIC,
-            if (rolling) 8L * 1024L * 1024L else 0L,
+            if (rolling) maxOf(2L * 1024L * 1024L, videoBitrate.toLong() * 5L / 8L) else 0L,
             file
         )
         result.prepare()
