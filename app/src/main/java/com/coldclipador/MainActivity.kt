@@ -137,20 +137,34 @@ class MainActivity : ComponentActivity() {
                         Text("Faixa disponível: 4 a 100 Mbps", style = MaterialTheme.typography.bodySmall)
                         Text("Modo de clipagem")
                         Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                            RadioButton(selected = clipMode == RecorderService.CLIP_30_SECONDS, onClick = {
-                                clipMode = RecorderService.CLIP_30_SECONDS
-                                prefs.edit().putString("clip_mode", clipMode).apply()
-                            })
-                            Text("Clipar 30 segundos", Modifier.padding(top = 12.dp))
-                        }
-                        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                             RadioButton(selected = clipMode == RecorderService.CLIP_MANUAL, onClick = {
                                 clipMode = RecorderService.CLIP_MANUAL
                                 prefs.edit().putString("clip_mode", clipMode).apply()
                             })
-                            Text("Clipar manual (sem limite)", Modifier.padding(top = 12.dp))
+                            Text("Gravar manualmente", Modifier.padding(top = 12.dp))
                         }
-                        Text(if (clipMode == RecorderService.CLIP_30_SECONDS) "O app mantém um buffer contínuo. Toque na bolinha CLIP para salvar os 30 segundos anteriores; a captura continua para o próximo clipe." else "A captura fica preparada. Toque na bolinha REC para começar; depois você pode pausar ou salvar.", style = MaterialTheme.typography.bodySmall)
+                        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                            RadioButton(selected = clipMode == RecorderService.CLIP_30_SECONDS, onClick = {
+                                clipMode = RecorderService.CLIP_30_SECONDS
+                                prefs.edit().putString("clip_mode", clipMode).apply()
+                            })
+                            Text("Clipar os últimos 30 segundos", Modifier.padding(top = 12.dp))
+                        }
+                        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                            RadioButton(selected = clipMode == RecorderService.CLIP_BOTH, onClick = {
+                                clipMode = RecorderService.CLIP_BOTH
+                                prefs.edit().putString("clip_mode", clipMode).apply()
+                            })
+                            Text("Gravar manual e clipar 30 segundos juntos", Modifier.padding(top = 12.dp))
+                        }
+                        Text(
+                            when (clipMode) {
+                                RecorderService.CLIP_30_SECONDS -> "O buffer fica contínuo. Toque na bolinha CLIP para salvar os últimos 30 segundos."
+                                RecorderService.CLIP_BOTH -> "O vídeo completo fica gravando e a bolinha CLIP salva os últimos 30 segundos. Ao parar tudo, a gravação completa será salva."
+                                else -> "A captura fica preparada. Toque em REC para começar; depois você pode pausar ou salvar."
+                            },
+                            style = MaterialTheme.typography.bodySmall
+                        )
                         Text("Áudio")
                         Row {
                             RadioButton(selected = audio == RecorderService.AUDIO_MIC, onClick = {
@@ -211,14 +225,15 @@ class MainActivity : ComponentActivity() {
                             requestedClipMode = clipMode
                             requestedTempWarning = tempWarning
                             requestedRecovery = recovery
-                            if (clipMode == RecorderService.CLIP_30_SECONDS) {
+                            if (clipMode != RecorderService.CLIP_MANUAL) {
                                 val audioLabel = when (audio) {
                                     RecorderService.AUDIO_MIC -> "Microfone"
                                     RecorderService.AUDIO_INTERNAL -> "Áudio interno"
                                     else -> "Sem áudio"
                                 }
                                 val powerLabel = if (lowPower) "Ligada" else "Desligada"
-                                val message = "Modo: Clipar 30 segundos\\nResolução: $resolution\\nFPS: $fps\\nBitrate: $bitrate Mbps\\nÁudio: $audioLabel\\nEconomia de bateria: $powerLabel\\nAviso de temperatura: ${if (tempWarning) "Ligado" else "Desligado"}\\nRecuperação: ${if (recovery) "Ligada" else "Desligada"}\\n\\nDepois de iniciar, a bolinha CLIP ficará flutuando. Cada toque salva os 30 segundos anteriores."
+                                val modeLabel = if (clipMode == RecorderService.CLIP_BOTH) "Gravação completa + clipes de 30 segundos" else "Clipes dos últimos 30 segundos"
+                                val message = "Modo: $modeLabel\\nResolução: $resolution\\nFPS: $fps\\nBitrate: $bitrate Mbps\\nÁudio: $audioLabel\\nEconomia de bateria: $powerLabel\\nAviso de temperatura: ${if (tempWarning) "Ligado" else "Desligado"}\\nRecuperação: ${if (recovery) "Ligada" else "Desligada"}\\n\\nA bolinha CLIP salva os últimos 30 segundos. No modo combinado, use 'Parar tudo' para salvar também a gravação completa."
                                 android.app.AlertDialog.Builder(this@MainActivity)
                                     .setTitle("Confira suas configurações")
                                     .setMessage(message)
@@ -233,6 +248,10 @@ class MainActivity : ComponentActivity() {
                             OutlinedButton(onClick = { sendRecorderAction(RecorderService.ACTION_PAUSE) }, modifier = Modifier.fillMaxWidth()) { Text("Pausar") }
                             OutlinedButton(onClick = { sendRecorderAction(RecorderService.ACTION_RESUME) }, modifier = Modifier.fillMaxWidth()) { Text("Continuar") }
                             OutlinedButton(onClick = { sendRecorderAction(RecorderService.ACTION_STOP) }, modifier = Modifier.fillMaxWidth()) { Text("Parar e salvar na galeria") }
+                        } else if (clipMode == RecorderService.CLIP_BOTH) {
+                            OutlinedButton(onClick = { sendRecorderAction(RecorderService.ACTION_STOP_ALL) }, modifier = Modifier.fillMaxWidth()) {
+                                Text("Parar tudo e salvar a gravação completa")
+                            }
                         }
                         OutlinedButton(onClick = {
                             sendRecorderAction(RecorderService.ACTION_STOP_ALL)
@@ -248,6 +267,11 @@ class MainActivity : ComponentActivity() {
                             performance = "Ainda não testado"
                             Toast.makeText(this@MainActivity, "Tudo parado. Configurações redefinidas.", Toast.LENGTH_SHORT).show()
                         }, modifier = Modifier.fillMaxWidth()) { Text("Parar tudo e liberar novas configurações") }
+                        Text(
+                            "Antes de modificar alguma configuração, clique em parar tudo. Depois modifique. Depois que modificar, clique em começar a gravar para aplicar as alterações.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFFFFC857)
+                        )
                         Text(
                             "Esta versão inclui gravação de tela, microfone, áudio interno em Android 10+, controles flutuantes e recuperação de arquivos legíveis. O áudio interno depende de o aplicativo reproduzido permitir captura. Economia de bateria reduz a gravação para no máximo 720p/30 FPS.",
                             style = MaterialTheme.typography.bodySmall
