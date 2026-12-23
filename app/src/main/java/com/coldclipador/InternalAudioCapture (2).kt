@@ -21,7 +21,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 class InternalAudioCapture(
     private val projection: MediaProjection,
     private val output: File,
-    private val ringWindowMs: Long = 0L
+    private val ringWindowMs: Long = 0L,
+    private val keepFullRecording: Boolean = false
 ) {
     private class EncodedSample(val data: ByteArray, val ptsUs: Long, val flags: Int)
 
@@ -83,7 +84,7 @@ class InternalAudioCapture(
 
             recorder = audioRecord
             encoder = codec
-            if (ringWindowMs <= 0L) output.parentFile?.mkdirs()
+            if (ringWindowMs <= 0L || keepFullRecording) output.parentFile?.mkdirs()
             startNs = System.nanoTime()
             running.set(true)
             audioRecord.startRecording()
@@ -110,12 +111,13 @@ class InternalAudioCapture(
         val info = MediaCodec.BufferInfo()
         val pcm = ByteArray(8192)
         val ringMode = ringWindowMs > 0L
+        val writeFullRecording = !ringMode || keepFullRecording
         var muxer: MediaMuxer? = null
         var audioTrack = -1
         var muxerStarted = false
         var inputEnded = false
         try {
-            if (!ringMode) {
+            if (writeFullRecording) {
                 muxer = MediaMuxer(output.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
             }
             while (running.get() || !inputEnded) {
@@ -165,10 +167,10 @@ class InternalAudioCapture(
                     if (info.size > 0 && encoded != null) {
                         encoded.position(info.offset)
                         encoded.limit(info.offset + info.size)
+                        val bytes = ByteArray(info.size)
+                        encoded.get(bytes)
                         if (ringMode) {
                             if (ringFormat == null) ringFormat = codec.outputFormat
-                            val bytes = ByteArray(info.size)
-                            encoded.get(bytes)
                             synchronized(ringLock) {
                                 ring.addLast(EncodedSample(bytes, info.presentationTimeUs, info.flags))
                                 val maxUs = ringWindowMs * 1000L
@@ -177,13 +179,16 @@ class InternalAudioCapture(
                                     ring.removeFirst()
                                 }
                             }
-                        } else {
+                        }
+                        if (writeFullRecording) {
                             if (!muxerStarted) {
                                 audioTrack = muxer!!.addTrack(codec.outputFormat)
                                 muxer.start()
                                 muxerStarted = true
                             }
-                            muxer!!.writeSampleData(audioTrack, encoded, info)
+                            val muxInfo = MediaCodec.BufferInfo()
+                            muxInfo.set(0, bytes.size, info.presentationTimeUs, info.flags)
+                            muxer!!.writeSampleData(audioTrack, ByteBuffer.wrap(bytes), muxInfo)
                         }
                     }
                     val eos = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
