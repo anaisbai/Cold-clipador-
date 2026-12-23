@@ -156,8 +156,9 @@ class RecorderService : Service() {
                 .putString("last_output_path", if (recoveryEnabled) outputFile?.absolutePath else null)
                 .putBoolean("recording_was_active", recoveryEnabled).apply()
 
-            recorder = createPreparedRecorder(outputFile!!, clipMode == CLIP_30_SECONDS)
-            if (clipMode == CLIP_30_SECONDS) configureRollingRecorder(recorder!!, outputFile!!)
+            val rollingMode = clipMode == CLIP_30_SECONDS || clipMode == CLIP_BOTH
+            recorder = createPreparedRecorder(outputFile!!, rollingMode)
+            if (rollingMode) configureRollingRecorder(recorder!!, outputFile!!)
 
             val surface: Surface = recorder!!.surface
             projectionCallback = object : MediaProjection.Callback() {
@@ -172,7 +173,7 @@ class RecorderService : Service() {
             isRecordingStarted = false
             pausedDuration = 0L
             pauseStartedAt = 0L
-            if (clipMode == CLIP_30_SECONDS) {
+            if (rollingMode) {
                 recorder?.start()
                 isRecordingStarted = true
                 recordingStartedAt = SystemClock.elapsedRealtime()
@@ -181,7 +182,7 @@ class RecorderService : Service() {
             // Attach the floating control after capture has started. Some devices
             // need more time before WindowManager accepts an application overlay.
             showFloatingControls()
-            if (clipMode == CLIP_30_SECONDS) {
+            if (rollingMode) {
                 listOf(500L, 1200L, 2500L, 5000L, 8000L).forEachIndexed { index, delay ->
                     mainHandler.postDelayed({
                         if (overlayRoot == null && projection != null && isRecordingStarted &&
@@ -195,7 +196,7 @@ class RecorderService : Service() {
                 }
             }
             if (showThermalWarnings) monitorThermalState()
-            updateNotification(if (clipMode == CLIP_30_SECONDS) "Buffer contínuo • toque em CLIP para salvar os últimos 30 s" else "Pronto • toque em REC para começar")
+            updateNotification(if (rollingMode) "Gravação contínua • CLIP salva os últimos 30 s" else "Pronto • toque em REC para começar")
             startSupabaseMonitoring()
         } catch (error: Exception) {
             android.util.Log.e("ColdClip", "Falha ao iniciar captura", error)
@@ -236,7 +237,7 @@ class RecorderService : Service() {
      * Não inclui cronômetro nem controles de pausa/parada: cada toque salva o clipe.
      */
     private fun showClipFloatingBubble() {
-        if (clipMode != CLIP_30_SECONDS || !isRecordingStarted || projection == null) return
+        if ((clipMode != CLIP_30_SECONDS && clipMode != CLIP_BOTH) || !isRecordingStarted || projection == null) return
         if (Build.VERSION.SDK_INT < 23 || !android.provider.Settings.canDrawOverlays(this)) {
             updateNotification("Permissão de sobreposição indisponível para mostrar CLIP")
             return
@@ -366,7 +367,7 @@ class RecorderService : Service() {
 
     private fun showFloatingControls() {
         if (overlayRoot != null) return
-        if (clipMode == CLIP_30_SECONDS) {
+        if (clipMode == CLIP_30_SECONDS || clipMode == CLIP_BOTH) {
             showClipFloatingBubble()
             return
         }
@@ -681,14 +682,16 @@ class RecorderService : Service() {
      * próximo arquivo ao atingir o limite, sem interromper a projeção da tela.
      */
     private fun configureRollingRecorder(target: ScreenRecorder, firstFile: File) {
-        rollingSegments.clear()
+        if (clipMode != CLIP_BOTH) rollingSegments.clear()
         rollingSegments.add(firstFile)
         target.nextFile = {
             File(outputDirectory ?: filesDir, "rolling_${System.currentTimeMillis()}_${rollingSequence++}.mp4")
         }
         target.onSegmentStarted = { started ->
             rollingSegments.add(started)
-            while (rollingSegments.size > 8) rollingSegments.removeAt(0).delete()
+            if (clipMode != CLIP_BOTH) {
+                while (rollingSegments.size > 8) rollingSegments.removeAt(0).delete()
+            }
         }
     }
 
@@ -698,7 +701,7 @@ class RecorderService : Service() {
      * Em seguida reinicia o buffer mantendo a projeção e a bolinha ativas.
      */
     private fun saveRollingClip() {
-        if (clipMode != CLIP_30_SECONDS || !isRecordingStarted || recorder == null) {
+        if ((clipMode != CLIP_30_SECONDS && clipMode != CLIP_BOTH) || !isRecordingStarted || recorder == null) {
             showClipResult(false)
             return
         }
@@ -730,9 +733,13 @@ class RecorderService : Service() {
             recorder = nextRecorder
             isRecordingStarted = true
             recordingStartedAt = SystemClock.elapsedRealtime()
-            rollingSegments.clear()
-            rollingSegments.add(nextFile)
-            internalAudioFile = null
+            if (clipMode != CLIP_BOTH) {
+                rollingSegments.clear()
+                rollingSegments.add(nextFile)
+            } else {
+                rollingSegments.add(nextFile)
+            }
+            if (clipMode != CLIP_BOTH) internalAudioFile = null
             overlayTimer?.text = "00:00"
             updateNotification("Buffer contínuo • preparando clipe")
             getSharedPreferences("recording", MODE_PRIVATE).edit()
@@ -763,7 +770,7 @@ class RecorderService : Service() {
                     errorMessage = error.message ?: "Falha ao montar o clipe."
                 } finally {
                     full.delete()
-                    segments.forEach { it.delete() }
+                    if (clipMode != CLIP_BOTH) segments.forEach { it.delete() }
                     audioForClip?.delete()
                     mainHandler.post {
                         pendingSaves--
@@ -798,7 +805,8 @@ class RecorderService : Service() {
             val capture = InternalAudioCapture(
                 projection!!,
                 file,
-                if (clipMode == CLIP_30_SECONDS) 35_000L else 0L
+                if (clipMode == CLIP_30_SECONDS || clipMode == CLIP_BOTH) 35_000L else 0L,
+                keepFullRecording = clipMode == CLIP_BOTH
             )
             capture.start()
             internalAudioFile = file
@@ -918,6 +926,7 @@ class RecorderService : Service() {
         const val EXTRA_RECOVERY = "recovery_enabled"
         const val CLIP_30_SECONDS = "30_seconds"
         const val CLIP_MANUAL = "manual"
+        const val CLIP_BOTH = "manual_and_30_seconds"
         const val AUDIO_MIC = "microphone"
         const val AUDIO_NONE = "none"
         const val AUDIO_INTERNAL = "internal"
