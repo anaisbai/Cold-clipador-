@@ -736,8 +736,6 @@ class RecorderService : Service() {
             if (clipMode != CLIP_BOTH) {
                 rollingSegments.clear()
                 rollingSegments.add(nextFile)
-            } else {
-                rollingSegments.add(nextFile)
             }
             if (clipMode != CLIP_BOTH) internalAudioFile = null
             overlayTimer?.text = "00:00"
@@ -825,6 +823,7 @@ class RecorderService : Service() {
 
     private fun stopRecording() {
         mainHandler.removeCallbacks(supabaseMonitor)
+        val saveCombinedRecording = clipMode == CLIP_BOTH && isRecordingStarted
         timerRunnable?.let { mainHandler.removeCallbacks(it) }
         timerRunnable = null
         try { internalAudioCapture?.stop() } catch (e: Exception) {
@@ -834,7 +833,7 @@ class RecorderService : Service() {
         if (isRecordingStarted) try { recorder?.stop() } catch (_: Exception) { }
         try { recorder?.release() } catch (_: Exception) { }
         recorder = null
-        if (isRecordingStarted && clipMode != CLIP_30_SECONDS) internalAudioFile?.let { audio ->
+        if (isRecordingStarted && clipMode == CLIP_MANUAL) internalAudioFile?.let { audio ->
             val video = outputFile
             android.util.Log.i("ColdClip", "Stop: áudio=" + audio.length() + " bytes; vídeo=" + (video?.length() ?: 0L) + " bytes")
             try {
@@ -844,6 +843,10 @@ class RecorderService : Service() {
                 Toast.makeText(this, "Falha ao juntar áudio: " + (e.message ?: "erro desconhecido"), Toast.LENGTH_LONG).show()
             }
         }
+        val combinedSegments = if (saveCombinedRecording) {
+            rollingSegments.filter { it.exists() && it.length() > 0L }.toList()
+        } else emptyList()
+        val combinedAudioFile = if (saveCombinedRecording && selectedAudioMode == AUDIO_INTERNAL) internalAudioFile else null
         internalAudioFile = null
         display?.release(); display = null
         projectionCallback?.let { callback -> try { projection?.unregisterCallback(callback) } catch (_: Exception) { } }
@@ -855,10 +858,43 @@ class RecorderService : Service() {
         }
         thermalListener = null
         removeFloatingControls()
-        if (isRecordingStarted && clipMode != CLIP_30_SECONDS) outputFile?.let { publishToGallery(it) }
-        // Os segmentos antigos pertencem ao worker que está montando o clipe.
-        // Não os apague antes de o remux terminar.
-        if (pendingSaves == 0) rollingSegments.forEach { if (it != outputFile) it.delete() }
+        if (isRecordingStarted && clipMode == CLIP_MANUAL) outputFile?.let { publishToGallery(it) }
+        if (saveCombinedRecording) {
+            saveExecutor.execute {
+                val fullRecording = File(outputDirectory ?: filesDir, "coldclip_completo_${System.currentTimeMillis()}.mp4")
+                var saved = false
+                var failure: String? = null
+                try {
+                    check(combinedSegments.isNotEmpty()) { "A gravação não gerou segmentos de vídeo válidos." }
+                    Mp4SegmentMerger.merge(combinedSegments, fullRecording)
+                    if (combinedAudioFile != null) {
+                        check(combinedAudioFile.exists() && combinedAudioFile.length() > 0L) {
+                            "O áudio interno não gerou um arquivo completo."
+                        }
+                        Mp4AudioMuxer.merge(fullRecording, combinedAudioFile)
+                    }
+                    saved = publishToGallery(fullRecording)
+                    if (!saved) failure = "Não foi possível salvar a gravação completa na galeria."
+                } catch (error: Exception) {
+                    failure = error.message ?: "Falha ao montar a gravação completa."
+                } finally {
+                    combinedSegments.forEach { it.delete() }
+                    combinedAudioFile?.delete()
+                    fullRecording.delete()
+                    mainHandler.post {
+                        Toast.makeText(
+                            this,
+                            if (saved) "Gravação completa salva na galeria."
+                            else "Falha ao salvar gravação completa: ${failure ?: "erro desconhecido"}",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }
+            }
+        } else {
+            // Os segmentos do clipe pertencem ao worker que o está montando.
+            if (pendingSaves == 0) rollingSegments.forEach { if (it != outputFile) it.delete() }
+        }
         rollingSegments.clear()
         getSharedPreferences("recording", MODE_PRIVATE).edit()
             .putBoolean("recording_was_active", false).apply()
