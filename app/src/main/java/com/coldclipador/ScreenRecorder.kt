@@ -257,25 +257,30 @@ class ScreenRecorder(
             ready.countDown()
 
             go.await()
-            val periodUs = 1_000_000.0 / fps
-            var lastTick = -1L
+            // Mantém os timestamps em uma sequência fixa. Usar o relógio atual
+            // diretamente como número do quadro fazia o PTS saltar quando o Moto G20
+            // atrasava um ciclo de OpenGL/encoder, produzindo quadros pulados no MP4.
+            val periodUs = 1_000_000L / fps
+            var frameIndex = 0L
             var hasImage = false
             while (running.get()) {
                 if (paused) { Thread.sleep(5); continue }
-                var tick = (clockUs() / periodUs).toLong()
-                if (tick <= lastTick) {
-                    val waitUs = ((lastTick + 1) * periodUs).toLong() - clockUs()
-                    if (waitUs > 0) Thread.sleep(waitUs / 1000, ((waitUs % 1000) * 1000).toInt())
-                    tick = lastTick + 1
+
+                val targetUs = frameIndex * periodUs
+                val waitUs = targetUs - clockUs()
+                if (waitUs > 0L) {
+                    Thread.sleep(waitUs / 1000L, ((waitUs % 1000L) * 1000L).toInt())
                 }
+
                 val pendingFrames = newFrames.getAndSet(0)
                 if (pendingFrames > 0) {
-                    // Consome a fila inteira para mostrar sempre a imagem mais recente.
+                    // Atualiza a textura para o quadro mais recente disponível.
                     repeat(pendingFrames) { source.updateTexImage() }
                     source.getTransformMatrix(matrix)
                     hasImage = true
                 }
-                if (!hasImage && clockUs() < 500_000L) { lastTick = tick; continue }
+                if (!hasImage && clockUs() < 500_000L) continue
+
                 GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
                 if (hasImage) {
                     quad.position(0)
@@ -287,9 +292,12 @@ class ScreenRecorder(
                     GLES20.glUniformMatrix4fv(matrixHandle, 1, false, matrix, 0)
                     GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
                 }
-                EGLExt.eglPresentationTimeANDROID(display, window, (tick * periodUs).toLong() * 1000L)
+
+                // Não pula o índice quando um quadro atrasa: preserva a cadência
+                // temporal do arquivo em vez de gravar saltos no timestamp.
+                EGLExt.eglPresentationTimeANDROID(display, window, frameIndex * periodUs * 1000L)
                 EGL14.eglSwapBuffers(display, window)
-                lastTick = tick
+                frameIndex++
             }
         } catch (e: Exception) {
             initError = e
